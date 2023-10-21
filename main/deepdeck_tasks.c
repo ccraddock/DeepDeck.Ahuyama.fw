@@ -117,7 +117,8 @@ uint16_t screensaver_get_timeout_sec(void)
 void oled_task(void *pvParameters)
 {
 	deepdeck_status = S_NORMAL; // sSet the status of the screen.
-	ble_connected_oled();
+	ble_connected_tft();
+	// ble_connected_oled();
 	bool CON_LOG_FLAG = false; // Just because I don't want it to keep logging the same thing a billion times
 	bool oled_powered_down = false;
 

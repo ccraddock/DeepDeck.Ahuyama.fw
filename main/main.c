@@ -81,6 +81,7 @@
 #include "spiffs.h"
 #include "u8g2_esp32_hal.h"
 
+#include "tft_tasks.h"
 
 // plugin functions
 static config_data_t config;
@@ -187,6 +188,17 @@ void app_main()
 
 	xTaskCreate(oled_task, "oled task", MEM_OLED_TASK, NULL,PRIOR_OLED_TASK, &xOledTask);
 	ESP_LOGI("Oled", "initialized");
+#endif
+
+#ifdef TFT_ENABLE
+    init_tft();
+	// init_oled(ROTATION);
+
+	tftSplashScreen();
+	vTaskDelay(pdMS_TO_TICKS(1000));
+
+	// xTaskCreate(oled_task, "oled task", MEM_OLED_TASK, NULL,PRIOR_OLED_TASK, &xOledTask);
+	ESP_LOGI("TFT", "initialized");
 #endif
 
 	// activate encoder functions
