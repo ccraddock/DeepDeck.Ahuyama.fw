@@ -367,7 +367,7 @@ POST   /api/layers             create
 PUT    /api/layers             update
 DELETE /api/layers             delete
 PUT    /api/layers/restore     restore defaults
-GET|POST|PUT|DELETE /api/macros
+GET|POST|PUT /api/macros
 POST   /api/macros/restore
 ```
 
@@ -427,6 +427,12 @@ prefixes. The survivors are either deliberate opt-out flags (`BATT_STAT`,
   registered **before** the wildcard `/*` catch-all, which would otherwise
   shadow them.
 - There are **no automated tests and no CI**. Verification means flashing.
+  `tools/api_smoke.sh <ip>` is the one exception: it sends malformed requests
+  to a running device and expects a 400 from each, and the device to survive.
+- Handlers in `server.c` read a body with `read_json_body()` and answer with
+  `reply()` or `reply_json()`, **once**. Calling `httpd_resp_send*` twice writes
+  two HTTP responses, and a client that keeps the connection open reads the
+  second as the answer to its next request.
 
 ---
 
