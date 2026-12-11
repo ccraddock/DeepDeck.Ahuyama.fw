@@ -307,9 +307,13 @@ uint8_t *check_key_state(dd_layer *keymap)
 
 					// checking for macros
 					// if ((keycode >= MACRO_BASE_VAL) && (keycode <= LAYER_HOLD_BASE_VAL))
-					if ((keycode >= MACRO_BASE_VAL) && (keycode < MACRO_BASE_VAL + total_macros))
+					if ((keycode >= MACRO_BASE_VAL) && (keycode <= MACRO_HOLD_MAX_VAL))
 					{
-						for (uint8_t i = 0; i < MACRO_LEN; i++)
+						/* Only total_macros of these keycodes have a macro behind
+						 * them. The rest do nothing - but they still stop here,
+						 * because the plain key path below would cut the keycode
+						 * down to 8 bits and type whatever that happened to be. */
+						for (uint8_t i = 0; i < MACRO_LEN && (keycode - MACRO_BASE_VAL) < total_macros; i++)
 						{
 							// uint16_t key = macros[keycode - MACRO_BASE_VAL][i];
 							uint16_t key = user_macros[keycode - MACRO_BASE_VAL].key[i];
