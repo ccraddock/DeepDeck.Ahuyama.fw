@@ -419,7 +419,7 @@ void encoder_command(uint8_t command, uint16_t encoder_commands[ENCODER_SIZE]){
             xQueueSend(mouse_q,(void*)&mouse_state, (TickType_t) 0);
         }
         //Review Macro actions
-        else if(action >= MACRO_BASE_VAL && action < MACRO_HOLD_MAX_VAL)
+        else if(action >= MACRO_BASE_VAL && action < MACRO_BASE_VAL + MACROS_NUM) // macros[] has MACROS_NUM rows
         {
             ESP_LOGI("Encoder","Macro detected %d", action);
 

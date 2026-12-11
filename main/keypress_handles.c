@@ -144,7 +144,6 @@ uint32_t prev_time = 0;
 void layer_adjust(uint16_t keycode)
 {
 	uint32_t cur_time = millis();
-	int layers_num = nvs_read_num_layers();
 	if (cur_time - prev_time > DEBOUNCE)
 	{
 		if (layer_hold_flag == 0)
@@ -278,7 +277,9 @@ uint8_t *check_key_state(dd_layer *keymap)
 					// checking for layer hold
 					if ((keycode >= LAYER_HOLD_BASE_VAL) && (keycode <= LAYER_HOLD_MAX_VAL))
 					{
-						if (layer_hold_flag == 0)
+						/* A hold key can outlive the layer it points at, so check
+						 * the target still exists before indexing key_layouts. */
+						if (layer_hold_flag == 0 && (keycode - LAYER_HOLD_BASE_VAL) < layers_num)
 						{
 							prev_layout = current_layout;
 							current_layout = (keycode - LAYER_HOLD_BASE_VAL);
@@ -306,7 +307,7 @@ uint8_t *check_key_state(dd_layer *keymap)
 
 					// checking for macros
 					// if ((keycode >= MACRO_BASE_VAL) && (keycode <= LAYER_HOLD_BASE_VAL))
-					if ((keycode >= MACRO_BASE_VAL) && (keycode <= MACRO_HOLD_MAX_VAL))
+					if ((keycode >= MACRO_BASE_VAL) && (keycode < MACRO_BASE_VAL + total_macros))
 					{
 						for (uint8_t i = 0; i < MACRO_LEN; i++)
 						{
@@ -352,10 +353,16 @@ uint8_t *check_key_state(dd_layer *keymap)
 				if (matrix_state[row][col - MATRIX_COLS * pad] == 0)
 				{
 
-					// checking for layer hold release
-					if ((key_layouts[prev_layout].key_map[row][col] >= LAYER_HOLD_BASE_VAL) && (keycode <= LAYER_HOLD_MAX_VAL) && (layer_hold_flag == 1))
+					/* Checking for layer hold release. The hold key is looked up
+					 * in the layer it was pressed on: keycode comes from the held
+					 * layer, and testing that left the hold stuck whenever the
+					 * held layer had a macro or layer key in the same position. */
+					uint16_t hold_key = key_layouts[prev_layout].key_map[row][col];
+
+					if ((hold_key >= LAYER_HOLD_BASE_VAL) && (hold_key <= LAYER_HOLD_MAX_VAL) && (layer_hold_flag == 1))
 					{
-						current_layout = 0;
+						// Back to where the hold started, which is not always layer 0
+						current_layout = prev_layout;
 						layer_hold_flag = 0;
 #ifdef OLED_ENABLE
 						xQueueSend(layer_recieve_q, &current_layout,
@@ -368,7 +375,7 @@ uint8_t *check_key_state(dd_layer *keymap)
 
 					// checking if macro was released
 					// if ((keycode >= MACRO_BASE_VAL) && (keycode <= LAYER_HOLD_BASE_VAL))
-					if ((keycode >= MACRO_BASE_VAL) && (keycode <= MACRO_HOLD_MAX_VAL))
+					if ((keycode >= MACRO_BASE_VAL) && (keycode < MACRO_BASE_VAL + total_macros))
 					{
 						for (uint8_t i = 0; i < MACRO_LEN; i++)
 						{
