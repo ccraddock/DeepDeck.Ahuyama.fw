@@ -217,6 +217,11 @@ void layer_adjust(uint16_t keycode)
 
 uint8_t matrix_prev_state[MATRIX_ROWS][MATRIX_COLS] = {0};
 
+/* What each key meant when it went down. The layer can change while a key is
+ * held - a layer key, or the API following the focused app - and a release
+ * read from the new layer left the old key's modifiers and macro keys stuck. */
+static uint16_t pressed_keycode[MATRIX_ROWS][MATRIX_COLS];
+
 // checking the state of each key in the matrix
 uint8_t *check_key_state(dd_layer *keymap)
 {
@@ -250,7 +255,11 @@ uint8_t *check_key_state(dd_layer *keymap)
 
 				uint16_t report_index = (2 + col + row * KEYMAP_COLS);
 
-				keycode = keymap->key_map[row][col];
+				if (matrix_state[row][col - MATRIX_COLS * pad] == 1)
+				{
+					pressed_keycode[row][col] = keymap->key_map[row][col];
+				}
+				keycode = pressed_keycode[row][col];
 				// ESP_LOGW("---", "keycode: %d", keycode);
 				// //checking if the keycode is transparent
 				// if (keycode == KC_TRNS) {
@@ -357,13 +366,8 @@ uint8_t *check_key_state(dd_layer *keymap)
 				if (matrix_state[row][col - MATRIX_COLS * pad] == 0)
 				{
 
-					/* Checking for layer hold release. The hold key is looked up
-					 * in the layer it was pressed on: keycode comes from the held
-					 * layer, and testing that left the hold stuck whenever the
-					 * held layer had a macro or layer key in the same position. */
-					uint16_t hold_key = key_layouts[prev_layout].key_map[row][col];
-
-					if ((hold_key >= LAYER_HOLD_BASE_VAL) && (hold_key <= LAYER_HOLD_MAX_VAL) && (layer_hold_flag == 1))
+					// Checking for layer hold release. keycode is what was pressed.
+					if ((keycode >= LAYER_HOLD_BASE_VAL) && (keycode <= LAYER_HOLD_MAX_VAL) && (layer_hold_flag == 1))
 					{
 						// Back to where the hold started, which is not always layer 0
 						current_layout = prev_layout;

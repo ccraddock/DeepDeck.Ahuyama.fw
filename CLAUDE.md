@@ -363,6 +363,8 @@ GET    /api/proximity          wake-on-approach state + measured reference point
 POST   /api/proximity          wake-on-approach enable / threshold
 GET    /api/layers             list layers
 GET    /api/layers/layer_names
+GET    /api/layers/active      which layer is showing
+PUT    /api/layers/active      switch layer, by {"name"} or {"uuid"}
 POST   /api/layers             create
 PUT    /api/layers             update
 DELETE /api/layers             delete
@@ -370,6 +372,13 @@ PUT    /api/layers/restore     restore defaults
 GET|POST|PUT /api/macros
 POST   /api/macros/restore
 ```
+
+`PUT /api/layers/active` is for a companion app that follows the focused
+application. A name matches ignoring case, and the first layer with that name
+wins. It answers 404 for an unknown layer and 409 for an inactive one. It does
+nothing when the layer is already showing, so that a request per change of focus
+does not keep the screensaver from ever blanking. While a hold-layer key is down
+it changes where the release returns to instead of what is showing.
 
 ---
 
@@ -423,7 +432,7 @@ prefixes. The survivors are either deliberate opt-out flags (`BATT_STAT`,
 - `config.max_uri_handlers` in `server.c` is a hard cap on HTTP routes, and
   `httpd_register_uri_handler`'s return value is checked **nowhere** - so
   exceeding it fails silently and the endpoint just 404s. It was exactly full at
-  20 before the proximity routes; it is 24 now. New GET routes must also be
+  20 before the proximity routes; it is 32 now, with 25 used. New GET routes must also be
   registered **before** the wildcard `/*` catch-all, which would otherwise
   shadow them.
 - There are **no automated tests and no CI**. Verification means flashing.

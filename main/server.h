@@ -45,6 +45,8 @@ esp_err_t hello_get_handler(httpd_req_t *req);
 
 esp_err_t restore_default_layer_url_handler(httpd_req_t *req);
 
+esp_err_t get_active_layer_handler(httpd_req_t *req);
+esp_err_t set_active_layer_handler(httpd_req_t *req);
 esp_err_t get_proximity_handler(httpd_req_t *req);
 esp_err_t set_proximity_handler(httpd_req_t *req);
 esp_err_t get_keyboard_led_handler(httpd_req_t *req);

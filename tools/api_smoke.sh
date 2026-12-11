@@ -2,16 +2,16 @@
 # Bad-input smoke test for the HTTP API. There is no host-side test harness, so
 # this needs a real device:   tools/api_smoke.sh 192.168.4.1
 #
-# Every request is malformed and must be answered with a 400, and the device
-# must still answer afterwards. Nothing here is accepted, so nothing is stored.
+# Every request is malformed and must be refused, and the device must still
+# answer afterwards. Nothing here is accepted, so nothing is stored.
 
 host=${1:?usage: $0 <device-ip>}
 fail=0
 
-expect400() { # description, method, path, body
+expect400() { # description, method, path, body, [status wanted instead of 400]
 	code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' -X "$2" --data-binary "$4" "http://$host$3")
 	alive=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://$host/api/config")
-	if [ "$code" = 400 ] && [ "$alive" = 200 ]; then
+	if [ "$code" = "${5:-400}" ] && [ "$alive" = 200 ]; then
 		echo "ok    $1"
 	else
 		echo "FAIL  $1 (got $code, device then answered $alive)"
@@ -41,5 +41,15 @@ expect400 "macro update: empty object"       PUT  /api/macros '{}'
 expect400 "macro update: keycode not a macro" PUT /api/macros '{"name":"m","keycode":0,"key":[4,0,0,0,0]}'
 expect400 "wifi: 200 character ssid"         POST /api/connect "{\"ssid\":\"$long\",\"pass\":\"x\"}"
 expect400 "led: not JSON"                    POST /api/led 'mode=1'
+expect400 "active layer: empty object"       PUT  /api/layers/active '{}' 404
+expect400 "active layer: unknown name"       PUT  /api/layers/active '{"name":"no such layer"}' 404
+expect400 "active layer: not JSON"           PUT  /api/layers/active 'name=x'
+
+if curl -s -m 5 "http://$host/api/layers/active" | grep -q '"pos"'; then
+	echo "ok    active layer: GET reports a layer"
+else
+	echo "FAIL  active layer: GET reports a layer"
+	fail=1
+fi
 
 exit $fail
