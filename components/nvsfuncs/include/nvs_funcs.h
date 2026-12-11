@@ -99,7 +99,6 @@ void nvs_load_macros(void);
 esp_err_t nvs_write_default_macros(nvs_handle_t nvs_handle);
 esp_err_t nvs_create_new_macro(dd_macros macros);
 esp_err_t nvs_update_macro(dd_macros macro);
-esp_err_t nvs_delete_macro(dd_macros macro);
 esp_err_t nvs_restore_default_macros(void);
 
 
@@ -118,7 +117,6 @@ void dd_layer_set_default_colors(dd_layer *layer, uint8_t index);
 
 esp_err_t nvs_save_led_mode(rgb_mode_t led_mode);
 esp_err_t nvs_load_led_mode(rgb_mode_t *led_mode);
-esp_err_t nvs_load_rgb_color(rgb_mode_t *led_mode);
 
 /**
  * @brief Store the proximity wake settings

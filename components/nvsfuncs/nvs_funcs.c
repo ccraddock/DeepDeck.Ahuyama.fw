@@ -78,6 +78,21 @@ dd_macros *user_macros;
 uint8_t layers_num = 0;
 int total_macros = 0;
 
+/* The key scan, encoder, gesture, OLED and LED tasks all read key_layouts and
+ * user_macros without a lock. So a reload builds the new table first, swaps the
+ * pointer, and only then lets go of the old one - after long enough for a task
+ * that picked up the old pointer just before the swap to finish its pass.
+ * shortcut: a delay rather than a lock; add a mutex if any reader ever holds a
+ * table for longer than this. */
+static void free_old_table(void *old)
+{
+	if (old != NULL)
+	{
+		vTaskDelay(pdMS_TO_TICKS(100));
+		free(old);
+	}
+}
+
 /**
  * @brief Check the number of available entries of the NVS
  *
@@ -318,14 +333,12 @@ esp_err_t nvs_create_new_layer(dd_layer layer)
 	uint8_t layer_num;
 	char layer_key[10];
 
-	dd_layer *temp_layout = malloc(layers_num * sizeof(dd_layer));
-	nvs_read_layers(temp_layout);
-
 	ESP_ERROR_CHECK(nvs_open(LAYER_NAMESPACE, NVS_READWRITE, &nvs_handle));
 	error = nvs_get_u8(nvs_handle, LAYER_NUM_KEY, &layer_num);
 	if (error != ESP_OK)
 	{
 		ESP_LOGE("TAG", "Error (%s) READING KEY!: \n", esp_err_to_name(error));
+		nvs_close(nvs_handle);
 		return error;
 	}
 
@@ -333,8 +346,12 @@ esp_err_t nvs_create_new_layer(dd_layer layer)
 
 	if (layer_num > MAX_LAYOUT_NUMBER)
 	{
+		nvs_close(nvs_handle);
 		return ESP_ERR_NO_MEM;
 	}
+
+	dd_layer *temp_layout = malloc(layers_num * sizeof(dd_layer));
+	nvs_read_layers(temp_layout);
 	// ESP_LOGI("TAG", "New layer QTY %d", layer_num);
 	// ESP_LOGI("TAG", " Name:%s", layer.name);
 	dd_layer *aux = malloc((layers_num + 1) * sizeof(dd_layer));
@@ -358,9 +375,8 @@ esp_err_t nvs_create_new_layer(dd_layer layer)
 			count_active++;
 		}
 	}
-	ESP_ERROR_CHECK(nvs_open(LAYER_NAMESPACE, NVS_READWRITE, &nvs_handle));
-	ESP_ERROR_CHECK(nvs_erase_all(nvs_handle));
-	ESP_ERROR_CHECK(nvs_commit(nvs_handle));
+	/* The layers are overwritten in place below. This used to erase the whole
+	 * namespace first, so losing power part way through lost every layer. */
 	nvs_close(nvs_handle);
 
 	ESP_ERROR_CHECK(nvs_open(LAYER_NAMESPACE, NVS_READWRITE, &nvs_handle_new));
@@ -434,13 +450,20 @@ esp_err_t nvs_delete_layer(uint8_t delete_layer_num)
 		ESP_ERROR_CHECK(nvs_commit(nvs_handle));
 	}
 
+	/* The last slot is no longer counted. Nothing else clears it now that a
+	 * save does not erase the namespace. */
+	sprintf(layer_key, "layer_%d", layer_num - 1);
+	nvs_erase_key(nvs_handle, layer_key);
+	ESP_ERROR_CHECK(nvs_commit(nvs_handle));
+
 	free(new_layouts);
 	nvs_close(nvs_handle);
-	nvs_load_layouts();
+	/* Before the reload, so nothing indexes past the end of the shorter table. */
 	if (current_layout > 0)
 	{
 		current_layout--;
 	}
+	nvs_load_layouts();
 
 	return ESP_OK;
 }
@@ -485,9 +508,8 @@ esp_err_t nvs_update_layout_position(void)
 			count_active++;
 		}
 	}
-	ESP_ERROR_CHECK(nvs_open(LAYER_NAMESPACE, NVS_READWRITE, &nvs_handle));
-	ESP_ERROR_CHECK(nvs_erase_all(nvs_handle));
-	ESP_ERROR_CHECK(nvs_commit(nvs_handle));
+	/* The layers are overwritten in place below. This used to erase the whole
+	 * namespace first, so losing power part way through lost every layer. */
 	nvs_close(nvs_handle);
 
 	ESP_ERROR_CHECK(nvs_open(LAYER_NAMESPACE, NVS_READWRITE, &nvs_handle_new));
@@ -517,11 +539,14 @@ void nvs_load_layouts(void)
 {
 
 	ESP_LOGI("NVS_TAG", "LOADING LAYOUTS");
-	layers_num = nvs_read_num_layers();
-	free(key_layouts);
-	key_layouts = malloc(layers_num * sizeof(dd_layer));
+	uint8_t count = nvs_read_num_layers();
+	dd_layer *fresh = malloc(count * sizeof(dd_layer));
+	dd_layer *old = key_layouts;
 
-	nvs_read_layers(key_layouts);
+	nvs_read_layers(fresh);
+	key_layouts = fresh;
+	layers_num = count;
+	free_old_table(old);
 	nvs_check_memory_status();
 
 	for (int i = 0; i < layers_num; i++)
@@ -595,17 +620,22 @@ void nvs_load_macros(void)
 		break;
 	}
 
-	user_macros = malloc((macro_num + 1) * sizeof(dd_macros));
+	/* Zeroed, so a macro that fails to read plays nothing rather than garbage. */
+	dd_macros *fresh = calloc(macro_num + 1, sizeof(dd_macros));
+	dd_macros *old = user_macros;
+
 	for (int i = 0; i < macro_num; i++)
 	{
 		sprintf(macro_key, "macro_%hu", (i + 1));
-		res = nvs_get_blob(nvs_handle, macro_key, (void *)&user_macros[i], &dd_macros_size);
+		res = nvs_get_blob(nvs_handle, macro_key, (void *)&fresh[i], &dd_macros_size);
 		if (res != ESP_OK)
 		{
 			ESP_LOGE("++", "Error (%s) reading Macro %s!\n", esp_err_to_name(res), macro_key);
 		}
 	}
+	user_macros = fresh;
 	total_macros = macro_num;
+	free_old_table(old);
 	nvs_close(nvs_handle);
 	nvs_check_memory_status();
 	nvs_macros_state();
@@ -656,7 +686,6 @@ esp_err_t nvs_create_new_macro(dd_macros macro)
 		return ESP_ERR_NVS_NOT_ENOUGH_SPACE;
 	}
 	dd_macros *temp_macro = malloc((macro_num + 1) * sizeof(dd_macros));
-	user_macros = realloc(user_macros, (macro_num + 1) * sizeof(dd_macros));
 
 	size_t dd_macros_size = sizeof(dd_macros);
 
@@ -689,14 +718,11 @@ esp_err_t nvs_create_new_macro(dd_macros macro)
 			nvs_close(nvs_handle);
 			return error;
 		}
-		// ESP_LOGI("-", "%s  Writed", macro_key);
-		// ESP_ERROR_CHECK(nvs_commit(nvs_handle));
-		user_macros[i] = temp_macro[i];
 	}
 	ESP_ERROR_CHECK(nvs_commit(nvs_handle));
-	total_macros = macro_num;
 	nvs_close(nvs_handle);
 	free(temp_macro);
+	nvs_load_macros();
 	return ESP_OK;
 }
 
@@ -707,7 +733,7 @@ esp_err_t nvs_update_macro(dd_macros macro)
 	dd_macros temp;
 	esp_err_t error;
 	size_t dd_macros_size = sizeof(dd_macros);
-	char macro_key[10];
+	char macro_key[NVS_KEY_NAME_MAX_SIZE];
 	ESP_ERROR_CHECK(nvs_open(MACROS_NAMESPACE, NVS_READWRITE, &nvs_handle));
 
 	sprintf(macro_key, "macro_%hu", (1 + macro.keycode - MACRO_BASE_VAL));
@@ -729,20 +755,6 @@ esp_err_t nvs_update_macro(dd_macros macro)
 	ESP_ERROR_CHECK(nvs_commit(nvs_handle));
 	nvs_close(nvs_handle);
 	nvs_load_macros();
-	return ESP_OK;
-}
-
-esp_err_t nvs_delete_macro(dd_macros macro)
-{
-	nvs_handle_t nvs_handle;
-	char macro_key[10];
-	ESP_ERROR_CHECK(nvs_open(LAYER_NAMESPACE, NVS_READWRITE, &nvs_handle));
-	sprintf(macro_key, "macro_%hu", (macro.keycode - MACRO_BASE_VAL));
-	ESP_ERROR_CHECK(nvs_set_blob(nvs_handle, macro_key, (void *)&macro, sizeof(dd_macros)));
-	ESP_ERROR_CHECK(nvs_commit(nvs_handle));
-	nvs_close(nvs_handle);
-	nvs_load_macros();
-
 	return ESP_OK;
 }
 
@@ -855,29 +867,6 @@ esp_err_t nvs_load_led_mode(rgb_mode_t *led_mode)
 			rgb_mode_defaults(&defaults);
 			led_mode->V = defaults.V;
 		}
-	}
-	else
-	{
-		ESP_LOGE("-", "Error (%s) opening NVS Namespace!: \n", esp_err_to_name(error));
-		nvs_close(nvs_handle);
-		return error;
-	}
-
-	return ESP_OK;
-}
-
-esp_err_t nvs_load_rgb_color(rgb_mode_t *led_mode)
-{
-	nvs_handle_t nvs_handle;
-	esp_err_t error;
-	error = nvs_open(LEDMODE_NAMESPACE, NVS_READWRITE, &nvs_handle);
-	if (error == ESP_OK)
-	{
-		// ESP_LOGI("-", "LEDMODE_NAMESPACE OK");
-		nvs_get_u8(nvs_handle, "red", &led_mode->rgb[0]);
-		nvs_get_u8(nvs_handle, "green", &led_mode->rgb[1]);
-		nvs_get_u8(nvs_handle, "blue", &led_mode->rgb[2]);
-		nvs_close(nvs_handle);
 	}
 	else
 	{
