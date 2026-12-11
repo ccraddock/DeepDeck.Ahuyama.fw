@@ -239,8 +239,11 @@ void wifi_init_sta(bool mode, char *ssid, char *pass)
 		},
 	};
 
-	strcpy((char *)wifi_config.sta.ssid, ssid);
-	strcpy((char *)wifi_config.sta.password, pass);
+	/* Bounded, because these come out of NVS and may have been stored before
+	 * /api/connect checked their length. A field that is exactly full needs no
+	 * terminator, and the rest of wifi_config is already zero. */
+	memcpy(wifi_config.sta.ssid, ssid, MIN(strlen(ssid), sizeof(wifi_config.sta.ssid)));
+	memcpy(wifi_config.sta.password, pass, MIN(strlen(pass), sizeof(wifi_config.sta.password)));
 
 	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
 	ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
@@ -285,35 +288,6 @@ void wifi_init_sta(bool mode, char *ssid, char *pass)
 	vEventGroupDelete(s_wifi_event_group);
 }
 
-static char *getAuthModeName(wifi_auth_mode_t auth_mode)
-{
-	char *names[] = {"OPEN", "WEP", "WPA PSK", "WPA2 PSK", "WPA WPA2 PSK", "MAX"};
-	return names[auth_mode];
-}
-
-void wifi_scan_sta(void)
-{
-	wifi_scan_config_t scan_config = {
-		.ssid = 0,
-		.bssid = 0,
-		.channel = 0,
-		.show_hidden = true};
-
-	ESP_ERROR_CHECK(esp_wifi_scan_start(&scan_config, true));
-
-	wifi_ap_record_t wifi_records[MAX_APs];
-
-	uint16_t maxRecods = MAX_APs;
-	ESP_ERROR_CHECK(esp_wifi_scan_get_ap_records(&maxRecods, wifi_records));
-
-	printf("Found %d access points:\n", maxRecods);
-	printf("\n");
-	printf("               SSID              | Channel | RSSI |   Auth Mode \n");
-	printf("----------------------------------------------------------------\n");
-	for (int i = 0; i < maxRecods; i++)
-		printf("%32s | %7d | %4d | %12s\n", (char *)wifi_records[i].ssid, wifi_records[i].primary, wifi_records[i].rssi, getAuthModeName(wifi_records[i].authmode));
-	printf("----------------------------------------------------------------\n");
-}
 ///////////////////////////////////////////////////////////////////////////////////
 
 #ifdef USE_MDNS

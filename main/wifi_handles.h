@@ -56,7 +56,6 @@ void event_handler(void *arg, esp_event_base_t event_base,
 void wifi_AP_event_handler(void *arg, esp_event_base_t event_base,
                                   int32_t event_id, void *event_data);
 void wifi_init_softap(void);
-void wifi_scan_sta(void);
 void wifiInit(void *params);
 void start_mdns_service();
 void resetWifi(void);
