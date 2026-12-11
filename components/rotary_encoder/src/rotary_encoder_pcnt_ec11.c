@@ -423,7 +423,9 @@ void encoder_command(uint8_t command, uint16_t encoder_commands[ENCODER_SIZE]){
         {
             ESP_LOGI("Encoder","Macro detected %d", action);
 
-            for (uint8_t i = 0; i < MACRO_LEN; i++) 
+            // macros[] has MACROS_NUM rows. A macro keycode past them sends nothing,
+            // but must not reach the plain key branch, which would truncate and type it.
+            for (uint8_t i = 0; i < MACRO_LEN && (action - MACRO_BASE_VAL) < MACROS_NUM; i++) 
             {
                 uint16_t key = macros[action - MACRO_BASE_VAL][i];
                 if (key == KC_NO)
@@ -437,7 +439,7 @@ void encoder_command(uint8_t command, uint16_t encoder_commands[ENCODER_SIZE]){
             }
             key_state[0] = modifier;
             xQueueSend(keyboard_q,(void*)&key_state, (TickType_t) 0);
-            for (uint8_t i = 0; i < MACRO_LEN; i++) {
+            for (uint8_t i = 0; i < MACRO_LEN && (action - MACRO_BASE_VAL) < MACROS_NUM; i++) {
                 uint16_t key = macros[action - MACRO_BASE_VAL][i];
                 if (key == KC_NO)
                 {
