@@ -13,7 +13,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
-#include "tft_tasks.h"
 #include "oled_tasks.h" // eventually want to be able to remove this
 
 /* Upstream main is the 0.5.7 line - the v0.6.x tags live on upstream's develop

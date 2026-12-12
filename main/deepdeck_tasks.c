@@ -10,6 +10,7 @@
  */
 
 #include "deepdeck_tasks.h"
+#include "tft_tasks.h"
 #include <inttypes.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
