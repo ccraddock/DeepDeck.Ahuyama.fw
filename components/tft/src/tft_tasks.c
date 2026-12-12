@@ -319,15 +319,7 @@ void init_tft()
 
 	ESP_LOGI(TAG, "Display depth %d", tft_display->depth);
 
-	uint16_t color = hagl_color(tft_display, 0, 255, 0);
-
-
     hagl_clear(tft_display);
-
-	hagl_set_clip(tft_display, 0, 0, DISPLAY_WIDTH - 1, DISPLAY_HEIGHT - 1);
-	hagl_put_text(tft_display, L"CAMERON", 6, 4, color, font6x9);
-	vTaskDelay(pdMS_TO_TICKS(1000));
-
 }
 
 /**
@@ -766,6 +758,11 @@ void berlinDance(void)
 void tftSplashScreen(void)
 {
 	hagl_bitmap_t bitmap;
+	uint16_t color = hagl_color(tft_display, 0, 255, 0);
+
+    hagl_clear(tft_display);
+	hagl_put_text(tft_display, L"CAMERON", 6, 4, color, font6x9);
+	vTaskDelay(pdMS_TO_TICKS(1000));
 
     hagl_clear(tft_display);
 

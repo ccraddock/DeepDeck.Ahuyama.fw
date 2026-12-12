@@ -10,7 +10,6 @@
  */
 
 #include "deepdeck_tasks.h"
-#include "tft_tasks.h"
 #include <inttypes.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -118,8 +117,7 @@ uint16_t screensaver_get_timeout_sec(void)
 void oled_task(void *pvParameters)
 {
 	deepdeck_status = S_NORMAL; // sSet the status of the screen.
-	ble_connected_tft();
-	// ble_connected_oled();
+	ble_connected_oled();
 	bool CON_LOG_FLAG = false; // Just because I don't want it to keep logging the same thing a billion times
 	bool oled_powered_down = false;
 
@@ -132,6 +130,7 @@ void oled_task(void *pvParameters)
 		if (oled_powered_down && deepdeck_status != S_SCREENSAVER)
 		{
 			u8g2_SetPowerSave(&u8g2, 0);
+			u8g2_SendBuffer(&u8g2); // the TFT is blanked by clearing it
 			oled_powered_down = false;
 		}
 
@@ -163,7 +162,9 @@ void oled_task(void *pvParameters)
 			}
 			break;
 		case S_SETTINGS: // Settings mode, showing the internal menu
+#ifdef GESTURE_ENABLE
 			disable_interrup_pin();
+#endif
 			menu_init();
 
 			vTaskDelay(pdMS_TO_TICKS(200));
@@ -174,7 +175,9 @@ void oled_task(void *pvParameters)
 			deepdeck_status = S_NORMAL;
 			// release gesture sensor again
 			// apds9960_free();
+#ifdef GESTURE_ENABLE
 			config_interrup_pin();
+#endif
 			break;
 		case S_SCREENSAVER:
 			// Power the panel down once, not on every pass of the loop - each

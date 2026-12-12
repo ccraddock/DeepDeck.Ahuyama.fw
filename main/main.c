@@ -179,25 +179,23 @@ void app_main()
 	ESP_LOGI("Gesture", "initialized");
 #endif
 
-	// activate oled
+	// activate the screen
+#ifdef TFT_ENABLE
+	init_tft();
+	ESP_LOGI("TFT", "initialized");
+#endif
 #ifdef OLED_ENABLE
 	init_oled(ROTATION);
 
+#if defined(TFT_ENABLE) && defined(TFT_CUSTOM_SPLASH)
+	tftSplashScreen();
+#else
 	splashScreen();
+#endif
 	vTaskDelay(pdMS_TO_TICKS(1000));
 
 	xTaskCreate(oled_task, "oled task", MEM_OLED_TASK, NULL,PRIOR_OLED_TASK, &xOledTask);
 	ESP_LOGI("Oled", "initialized");
-#endif
-
-#ifdef TFT_ENABLE
-    init_tft();
-	// init_oled(ROTATION);
-
-	tftSplashScreen();
-
-	// xTaskCreate(oled_task, "oled task", MEM_OLED_TASK, NULL,PRIOR_OLED_TASK, &xOledTask);
-	ESP_LOGI("TFT", "initialized");
 #endif
 
 	// activate encoder functions

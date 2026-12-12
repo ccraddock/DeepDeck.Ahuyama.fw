@@ -96,12 +96,21 @@
 // #define LAYER_MODIFICATION_MODE
 
 //OLED Parameters
-//#define OLED_ENABLE //undefine if no oled is used.
+#define OLED_ENABLE //undefine if there is no screen (OLED or TFT).
 #define ROTATION LANDSCAPE
 #define OLED_SDA_PIN GPIO_NUM_21
 #define OLED_SCL_PIN GPIO_NUM_22
 
+// The screen is an SPI TFT instead of the I2C OLED. Needs OLED_ENABLE too, which
+// turns on the screens themselves. The TFT uses the gesture sensor's pins, so
+// GESTURE_ENABLE has to stay off.
 #define TFT_ENABLE
+// Show the personal splash screen at startup instead of the DeepDeck logos.
+//#define TFT_CUSTOM_SPLASH
+
+#if defined(TFT_ENABLE) && defined(GESTURE_ENABLE)
+#error "TFT_ENABLE and GESTURE_ENABLE use the same pins"
+#endif
 
 /*Battery monitoring
  * Please read check battery_monitor.h for resistor values before applying

@@ -38,6 +38,9 @@
 #include "keyboard_config.h"
 #include "battery_monitor.h"
 #include "nvs_keymaps.h"
+#ifdef TFT_ENABLE
+#include "tft_u8g2.h"
+#endif
 
 static const char *TAG = "	OLED";
 
@@ -66,12 +69,77 @@ static volatile bool wifi_status_dirty = false;
 #define BATT_ICON 0x5b
 #define LOCK_ICON 0xca
 
+/* The artwork is drawn for a 128x64 screen. These centre it on a larger one. */
+#define ART_X ((u8g2_GetDisplayWidth(&u8g2) - 128) / 2)
+#define ART_Y ((u8g2_GetDisplayHeight(&u8g2) - 64) / 2)
+
+/* Where things go on the screen. The TFT has room to spread out and use larger
+ * type; the y values are text baselines. */
+#ifdef TFT_ENABLE
+#define SMALL_FONT u8g2_font_6x10_tf
+#define HEADER_Y 8
+#define IP_Y 8
+#define LOCKS_Y 54
+#define LAYER_TOP 12
+#define LAYER_W 160
+#define LAYER_H 116
+#define LAYER_Y 38
+#define KEYS_Y 72
+#define KEYS_ROW_H 16
+#define KEYS_COL_W 40
+#define WAITING_Y 60
+#define WAITING_ROW_H 16
+#else
+#define SMALL_FONT u8g2_font_5x7_tf
+#define HEADER_Y 6
+#define IP_Y 8
+#define LOCKS_Y 31
+#define LAYER_TOP 13
+#define LAYER_W 128
+#define LAYER_H 51
+#define LAYER_Y 33
+#define KEYS_Y 42
+#define KEYS_ROW_H 7
+#define KEYS_COL_W 32
+#define WAITING_Y 26
+#define WAITING_ROW_H 14
+#endif
+
 // Erasing area from oled
 void erase_area(uint8_t x, uint8_t y, uint8_t w, uint8_t h)
 {
 	u8g2_SetDrawColor(&u8g2, 0);
 	u8g2_DrawBox(&u8g2, x, y, w, h);
 	u8g2_SetDrawColor(&u8g2, 1);
+}
+
+// Draw the name of the current layer and the labels of its keys
+static void draw_layer(void)
+{
+	const dd_layer *layer = &key_layouts[curr_layout];
+
+	erase_area(0, LAYER_TOP, LAYER_W, LAYER_H);
+
+#ifdef TFT_ENABLE
+	// Largest size the name fits in: 20, 15 or 10 pixels per character. Not
+	// measured with u8g2_GetStrWidth(), which wraps round at 256 pixels.
+	const size_t length = strlen(layer->name);
+	u8g2_SetFont(&u8g2, length <= LAYER_W / 20	 ? u8g2_font_courB24_tf
+						: length <= LAYER_W / 15 ? u8g2_font_courB18_tf
+												 : u8g2_font_courB12_tf);
+#else
+	u8g2_SetFont(&u8g2, u8g2_font_courB18_tf);
+#endif
+	u8g2_DrawStr(&u8g2, 0, LAYER_Y, layer->name);
+
+	u8g2_SetFont(&u8g2, SMALL_FONT);
+	for (int i = 0; i < MATRIX_COLS; i++)
+	{
+		for (int j = 0; j < MATRIX_ROWS; j++)
+		{
+			u8g2_DrawStr(&u8g2, j * KEYS_COL_W, KEYS_Y + i * KEYS_ROW_H, layer->key_map_names[i][j]);
+		}
+	}
 }
 
 // Function for updating the OLED
@@ -83,47 +151,33 @@ void update_oled(void)
 
 	if (xQueueReceive(layer_recieve_q, &curr_layout, (TickType_t)0))
 	{
-
-		erase_area(0, 13, 128, 22);
-		u8g2_SetFont(&u8g2, u8g2_font_courB18_tf);
-		u8g2_DrawStr(&u8g2, 0, 33, key_layouts[curr_layout].name);
-
-		erase_area(0, 35, 128, 29);
-		u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-		for (int i = 0; i < MATRIX_COLS; i++)
-		{
-			for (int j = 0; j < MATRIX_ROWS; j++)
-			{
-				u8g2_DrawStr(&u8g2, j * 32, 42 + i * 7, key_layouts[curr_layout].key_map_names[i][j]);
-			}
-		}
-
+		draw_layer();
 		u8g2_SendBuffer(&u8g2);
 	}
 	if (xQueueReceive(led_recieve_q, &current_led, (TickType_t)0))
 	{
-		erase_area(0, 24, 127, 8);
+		erase_area(0, LOCKS_Y - 7, 127, 8);
 		if (CHECK_BIT(current_led, 0) != 0)
 		{
 			u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-			u8g2_DrawStr(&u8g2, 0, 31, "NUM");
+			u8g2_DrawStr(&u8g2, 0, LOCKS_Y, "NUM");
 			u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t);
-			u8g2_DrawGlyph(&u8g2, 16, 32, LOCK_ICON);
+			u8g2_DrawGlyph(&u8g2, 16, LOCKS_Y + 1, LOCK_ICON);
 		}
 
 		if (CHECK_BIT(current_led, 1) != 0)
 		{
 			u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-			u8g2_DrawStr(&u8g2, 27, 31, "CAPS");
+			u8g2_DrawStr(&u8g2, 27, LOCKS_Y, "CAPS");
 			u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t);
-			u8g2_DrawGlyph(&u8g2, 48, 32, LOCK_ICON);
+			u8g2_DrawGlyph(&u8g2, 48, LOCKS_Y + 1, LOCK_ICON);
 		}
 		if (CHECK_BIT(current_led, 2) != 0)
 		{
 			u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-			u8g2_DrawStr(&u8g2, 57, 31, "SCROLL");
+			u8g2_DrawStr(&u8g2, 57, LOCKS_Y, "SCROLL");
 			u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t);
-			u8g2_DrawGlyph(&u8g2, 88, 32, LOCK_ICON);
+			u8g2_DrawGlyph(&u8g2, 88, LOCKS_Y + 1, LOCK_ICON);
 		}
 		u8g2_SendBuffer(&u8g2);
 	}
@@ -180,8 +234,8 @@ void ble_connected_oled(void)
 {
 
 	u8g2_ClearBuffer(&u8g2);
-	u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-	u8g2_DrawStr(&u8g2, 0, 6, GATTS_TAG);
+	u8g2_SetFont(&u8g2, SMALL_FONT);
+	u8g2_DrawStr(&u8g2, 0, HEADER_Y, GATTS_TAG);
 
 	// u8g2_DrawStr(&u8g2, 0, 14, layer_names_arr[current_layout]);
 	// u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t);
@@ -189,20 +243,13 @@ void ble_connected_oled(void)
 	// u8g2_DrawGlyph(&u8g2, 120 + offset_x_batt, 8 + offset_y_batt, BT_ICON);
 
 	//Print Wifi status
-	u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-	u8g2_DrawStr(&u8g2, 40 + offset_x_batt, 8 + offset_y_batt, current_ip);
+#ifdef TFT_ENABLE
+	u8g2_DrawStr(&u8g2, LAYER_W - u8g2_GetStrWidth(&u8g2, current_ip), IP_Y, current_ip);
+#else
+	u8g2_DrawStr(&u8g2, 40 + offset_x_batt, IP_Y + offset_y_batt, current_ip);
+#endif
 
-	u8g2_SetFont(&u8g2, u8g2_font_courB18_tf);
-	u8g2_DrawStr(&u8g2, 0, 33, key_layouts[curr_layout].name);
-
-	u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-	for (int i = 0; i < MATRIX_COLS; i++)
-	{
-		for (int j = 0; j < MATRIX_ROWS; j++)
-		{
-			u8g2_DrawStr(&u8g2, j * 32, 42 + i * 7, key_layouts[curr_layout].key_map_names[i][j]);
-		}
-	}
+	draw_layer();
 
 	//	if(CHECK_BIT(curr_led,0)!=0){
 	//		u8g2_SetFont(&u8g2, u8g2_font_5x7_tf );
@@ -223,6 +270,7 @@ void ble_connected_oled(void)
 	//		u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t );
 	//		u8g2_DrawGlyph(&u8g2,88,32,LOCK_ICON);
 	//	}
+#if defined(BATT_STAT) || !defined(TFT_ENABLE)
 	u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
 	char buf[sizeof(uint32_t)];
 	snprintf(buf, sizeof(uint32_t), "%lu", (unsigned long)battery_percent);
@@ -235,6 +283,7 @@ void ble_connected_oled(void)
 	{
 		u8g2_DrawStr(&u8g2, 85 + offset_x_batt, 7 + offset_y_batt, "100");
 	}
+#endif
 	u8g2_SendBuffer(&u8g2);
 }
 
@@ -274,8 +323,8 @@ void waiting_oled(void)
 	// u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t);
 	// u8g2_DrawGlyph(&u8g2, 110 + offset_x_batt, 8 + offset_y_batt, BATT_ICON);
 	// u8g2_DrawGlyph(&u8g2, 120 + offset_x_batt, 8 + offset_y_batt, BT_ICON);
-	u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-	u8g2_DrawStr(&u8g2, 0, 6, GATTS_TAG);
+	u8g2_SetFont(&u8g2, SMALL_FONT);
+	u8g2_DrawStr(&u8g2, 0, HEADER_Y, GATTS_TAG);
 
 	// char buf[sizeof(uint32_t)];
 	// snprintf(buf, sizeof(uint32_t), "%d", battery_percent);
@@ -293,8 +342,8 @@ void waiting_oled(void)
 	// 	u8g2_DrawStr(&u8g2, 85 + offset_x_batt, 7 + offset_y_batt, "100");
 	// }
 
-	u8g2_DrawStr(&u8g2, 0, 26, waiting);
-	u8g2_DrawStr(&u8g2, 0, 40, conn);
+	u8g2_DrawStr(&u8g2, 0, WAITING_Y, waiting);
+	u8g2_DrawStr(&u8g2, 0, WAITING_Y + WAITING_ROW_H, conn);
 	u8g2_SendBuffer(&u8g2);
 
 	// for (int i = 0; i < 3; i++)
@@ -330,6 +379,9 @@ void init_oled(const u8g2_cb_t *rotation)
 	led_recieve_q = xQueueCreate(32, sizeof(uint8_t));
 	ESP_LOGI(TAG, "Setting up oled");
 
+#ifdef TFT_ENABLE
+	tft_u8g2_setup(&u8g2, rotation);
+#else
 	u8g2_esp32_hal_t u8g2_esp32_hal = U8G2_ESP32_HAL_DEFAULT;
 	u8g2_esp32_hal.sda = OLED_SDA_PIN;
 	u8g2_esp32_hal.scl = OLED_SCL_PIN;
@@ -346,6 +398,7 @@ void init_oled(const u8g2_cb_t *rotation)
 										   u8g2_esp32_i2c_byte_cb, u8g2_esp32_gpio_and_delay_cb); // init u8g2 structure
 
 	u8x8_SetI2CAddress(&u8g2.u8x8, 0x78);
+#endif
 	u8g2_InitDisplay(&u8g2);	 // send init sequence to the display, display is in sleep mode after this,
 	u8g2_SetPowerSave(&u8g2, 0); // wake up display
 
@@ -640,13 +693,13 @@ void berlinDance(void)
 	{
 		
 		u8g2_ClearBuffer(&u8g2);	//Clear buffer to send information
-		u8g2_DrawBitmap(&u8g2, 30, 16, 8, 50, bitmap_berlin1); // Draw the logo into the buffer
+		u8g2_DrawBitmap(&u8g2, ART_X + 30, ART_Y + 16, 8, 50, bitmap_berlin1); // Draw the logo into the buffer
 		u8g2_SendBuffer(&u8g2);		//Send the bufferinto the screen.
 
 		vTaskDelay(pdMS_TO_TICKS(150));
 
 		u8g2_ClearBuffer(&u8g2);	//Clear buffer to send information
-		u8g2_DrawBitmap(&u8g2, 30, 16, 8, 50, bitmap_berlin2); // Draw the logo into the buffer
+		u8g2_DrawBitmap(&u8g2, ART_X + 30, ART_Y + 16, 8, 50, bitmap_berlin2); // Draw the logo into the buffer
 		u8g2_SendBuffer(&u8g2);		//Send the bufferinto the screen.
 
 		vTaskDelay(pdMS_TO_TICKS(150));
@@ -659,13 +712,13 @@ void splashScreen(void)
 
 	u8g2_ClearDisplay(&u8g2); 	//Clear display
 	u8g2_ClearBuffer(&u8g2);	//Clear buffer to send information
-	u8g2_DrawBitmap(&u8g2, 0, 16, 16, 32, bitmap_deepdeck); // Draw the logo into the buffer
+	u8g2_DrawBitmap(&u8g2, ART_X, ART_Y + 16, 16, 32, bitmap_deepdeck); // Draw the logo into the buffer
 	u8g2_SendBuffer(&u8g2);		//Send the bufferinto the screen.
 
 	vTaskDelay(pdMS_TO_TICKS(1000));
 
 	u8g2_ClearDisplay(&u8g2); 	//Clear display
 	u8g2_ClearBuffer(&u8g2);	//Clear buffer to send information
-	u8g2_DrawBitmap(&u8g2, 0, 16, 16, 32, bitmap_ahuyama); // Draw the logo into the buffer
+	u8g2_DrawBitmap(&u8g2, ART_X, ART_Y + 16, 16, 32, bitmap_ahuyama); // Draw the logo into the buffer
 	u8g2_SendBuffer(&u8g2);		//Send the bufferinto the screen.
 }
