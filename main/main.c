@@ -195,7 +195,6 @@ void app_main()
 	// init_oled(ROTATION);
 
 	tftSplashScreen();
-	vTaskDelay(pdMS_TO_TICKS(1000));
 
 	// xTaskCreate(oled_task, "oled task", MEM_OLED_TASK, NULL,PRIOR_OLED_TASK, &xOledTask);
 	ESP_LOGI("TFT", "initialized");

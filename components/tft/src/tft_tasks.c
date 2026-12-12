@@ -319,8 +319,6 @@ void init_tft()
 
 	ESP_LOGI(TAG, "Display depth %d", tft_display->depth);
 
-	vTaskDelay(pdMS_TO_TICKS(1000));
-
 	uint16_t color = hagl_color(tft_display, 0, 255, 0);
 
 
