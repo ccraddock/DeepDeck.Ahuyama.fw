@@ -35,6 +35,10 @@ SPDX-License-Identifier: MIT
 
 */
 
+/* Compile the debug logging out of this file. Every transfer is hex dumped at
+ * debug level, and the dump is formatted before the runtime level is checked. */
+#define LOG_LOCAL_LEVEL ESP_LOG_INFO
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,6 +60,10 @@ SPDX-License-Identifier: MIT
 
 static const char *TAG = "mipi_display";
 static SemaphoreHandle_t mutex;
+
+/* Longest single transfer in bytes. Data in flash is not DMA capable, so the
+ * SPI driver allocates a temporary copy as big as the transfer. */
+#define WRITE_CHUNK_SIZE 4096
 
 static void mipi_display_write_command(spi_device_handle_t spi, const uint8_t command)
 {
@@ -79,18 +87,24 @@ static void mipi_display_write_data(spi_device_handle_t spi, const uint8_t *data
         return;
     };
 
-    spi_transaction_t transaction;
-    memset(&transaction, 0, sizeof(transaction));
-
-     /* Length in bits. */
-    transaction.length = length * 8;
-    transaction.tx_buffer = data;
-
     /* Set DC high to denote data. */
     gpio_set_level(CONFIG_MIPI_DISPLAY_PIN_DC, 1);
 
-    ESP_ERROR_CHECK(spi_device_polling_transmit(spi, &transaction));
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, data, length, ESP_LOG_DEBUG);
+    while (length > 0) {
+        const size_t chunk = length < WRITE_CHUNK_SIZE ? length : WRITE_CHUNK_SIZE;
+        spi_transaction_t transaction;
+        memset(&transaction, 0, sizeof(transaction));
+
+        /* Length in bits. */
+        transaction.length = chunk * 8;
+        transaction.tx_buffer = data;
+
+        ESP_ERROR_CHECK(spi_device_polling_transmit(spi, &transaction));
+        ESP_LOG_BUFFER_HEX_LEVEL(TAG, data, chunk, ESP_LOG_DEBUG);
+
+        data += chunk;
+        length -= chunk;
+    }
 }
 
 static void mipi_display_read_data(spi_device_handle_t spi, uint8_t *data, size_t length)

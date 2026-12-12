@@ -49,8 +49,8 @@ hagl_blit_xy(void const *_surface, int16_t x0, int16_t y0, hagl_bitmap_t *source
         if (
             (x0 < surface->clip.x0) ||
             (y0 < surface->clip.y0) ||
-            (x0 + source->width > surface->clip.x1) ||
-            (y0 + source->height > surface->clip.y1)
+            (x0 + source->width - 1 > surface->clip.x1) ||
+            (y0 + source->height - 1 > surface->clip.y1)
         ) {
             /* Out of bounds, use local putpixel fallback. */
             hagl_color_t color;
@@ -64,7 +64,7 @@ hagl_blit_xy(void const *_surface, int16_t x0, int16_t y0, hagl_bitmap_t *source
             }
         } else {
             /* Inside of bounds, can use HAL provided blit. */
-            surface->blit(&surface, x0, y0, source);
+            surface->blit((void *) _surface, x0, y0, source);
         }
     } else {
         hagl_color_t color;
