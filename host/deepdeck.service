@@ -1,0 +1,12 @@
+[Unit]
+Description=DeepDeck agents and input
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/python3 -u %h/.local/share/deepdeck/deepdeckd.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

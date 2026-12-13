@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Control the DeepDeck, and through it this computer's keyboard and mouse.
+
+Typing, keys and mouse only work while "Agent control" is on, which the user
+switches on in the DeepDeck's own menu. Any key or knob on it stops it.
+"""
+import argparse
+import json
+import os
+import socket
+import sys
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status", help="show the connection and the agents")
+    p = sub.add_parser("show", help="bring up the window of the agent on a key")
+    p.add_argument("key", type=int)
+    p = sub.add_parser("type", help="type text")
+    p.add_argument("text")
+    p = sub.add_parser("key", help="press keys one after the other, such as ctrl+s enter")
+    p.add_argument("keys", nargs="+")
+    for name, text in (("move", "move the pointer"), ("drag", "drag from the pointer to a place")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("x", type=int)
+        p.add_argument("y", type=int)
+        if name == "move":
+            p.add_argument("--relative", action="store_true")
+        else:
+            p.add_argument("--button", choices=("left", "right", "middle"), default="left")
+    p = sub.add_parser("click", help="click, here or at a place")
+    p.add_argument("at", type=int, nargs="*", metavar="x y")
+    p.add_argument("--button", choices=("left", "right", "middle"), default="left")
+    p.add_argument("--count", type=int, choices=(1, 2, 3), default=1)
+    p = sub.add_parser("scroll", help="scroll up, or down if negative")
+    p.add_argument("amount", type=int)
+    message = vars(parser.parse_args())
+    at = message.pop("at", [])
+    if len(at) not in (0, 2):
+        parser.error("give both x and y")
+    if at:
+        message["x"], message["y"] = at
+
+    with socket.socket(socket.AF_UNIX) as s:
+        try:
+            s.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], "deepdeck.sock"))
+        except OSError:
+            sys.exit("The DeepDeck program is not running: systemctl --user start deepdeck")
+        s.sendall(json.dumps(message).encode() + b"\n")
+        reply = json.loads(s.makefile().readline())
+    if "error" in reply:
+        sys.exit(reply["error"])
+    if reply:
+        print(json.dumps(reply, indent=2))
+
+
+main()

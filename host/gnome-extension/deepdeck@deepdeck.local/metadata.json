@@ -1,0 +1,6 @@
+{
+  "uuid": "deepdeck@deepdeck.local",
+  "name": "DeepDeck",
+  "description": "Lets the DeepDeck program bring an agent's window to the front and see where the mouse pointer is.",
+  "shell-version": ["45", "46", "47", "48"]
+}
