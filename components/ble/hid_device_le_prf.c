@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "hidd_le_prf_int.h"
+#include "agent_link.h"
 #include <string.h>
 #include "esp_log.h"
 #include "hid_dev.h"
@@ -707,6 +708,9 @@ void esp_hidd_prf_cb_hdl(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
 			hid_add_id_tbl();
 			esp_ble_gatts_start_service(
 					hidd_le_env.hidd_inst.att_tbl[HIDD_LE_IDX_SVC]);
+			/* Last, so the keyboard's own handles stay where paired computers
+			 * remember them. */
+			esp_ble_gatts_app_register(AGENT_LINK_APP_ID);
 		} else if (param->add_attr_tab.status == ESP_GATT_OK) {
 			esp_ble_gatts_start_service(param->add_attr_tab.handles[0]);
 		}
@@ -780,6 +784,14 @@ static struct gatts_profile_inst heart_rate_profile_tab[PROFILE_NUM] = {
 
 static void gatts_event_handler(esp_gatts_cb_event_t event,
 		esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param) {
+	/* The agent link is a separate app with its own events */
+	if ((event == ESP_GATTS_REG_EVT && param->reg.status == ESP_GATT_OK
+			&& param->reg.app_id == AGENT_LINK_APP_ID)
+			|| (gatts_if != ESP_GATT_IF_NONE && gatts_if == agent_link_gatts_if())) {
+		agent_link_gatts_event(event, gatts_if, param);
+		return;
+	}
+
 	/* If event is register event, store the gatts_if for each profile */
 	if (event == ESP_GATTS_REG_EVT) {
 		if (param->reg.status == ESP_GATT_OK) {

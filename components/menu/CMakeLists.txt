@@ -1,4 +1,4 @@
-set(component_srcs "src/menu.c")
+set(component_srcs "src/menu.c" "src/menu_tft.c")
 
 idf_component_register(SRCS "${component_srcs}"
                        INCLUDE_DIRS "include" "${CMAKE_SOURCE_DIR}/main"

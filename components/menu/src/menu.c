@@ -20,9 +20,7 @@
 #include "keyboard_config.h"
 #include "nvs_funcs.h"
 #include "deepdeck_tasks.h"
-#ifdef TFT_ENABLE
-#include "tft_demo.h"
-#endif
+#include "agent_mode.h"
 
 #define true 1
 #define false 0
@@ -74,6 +72,7 @@ enum
 #ifdef SCREENSAVER_MENU_ENABLED
   SCREENSAVER_MENU,
 #endif
+  WIGGLE_MENU,
   menu_num
 
 } menu_list;
@@ -88,6 +87,7 @@ char menu_titles[menu_num][MENU_CHAR_NUM] =
 #ifdef SCREENSAVER_MENU_ENABLED
         "Screensaver",
 #endif
+        "Mouse wiggle",
 };
 
 char menu_subtitles[menu_num][MENU_CHAR_NUM] =
@@ -99,6 +99,7 @@ char menu_subtitles[menu_num][MENU_CHAR_NUM] =
 #ifdef SCREENSAVER_MENU_ENABLED
         "Blank screen after",
 #endif
+        "Stay awake, if idle",
 };
 
 // --------------------Main Menu!-------------------------------
@@ -108,15 +109,14 @@ char menu_main_description[6][MENU_CHAR_NUM] =
         "LED configuration",
         "LED brightness",
         "Screensaver",
-#ifdef TFT_ENABLE
-        "Image demo",
-#else
         "DancingBerlin",
-#endif
         //"Go to Sleep",
         "Exit"};
 menu_item_t m_main_array[] =
     {
+        {"Agents", MA_FUNCTION, NONE, &menu_agents},
+        {"Agent control: 5 min", MA_FUNCTION, NONE, &menu_agent_control},
+        {"Mouse wiggle", MA_MENU, WIGGLE_MENU, 0},
         // Descripción                 //Acción             //Siguiente menu      ó     //Función
         //  {menu_main_description[0],    MA_MENU,                BLUETOOTH_MENU,             0},
         {menu_main_description[0], MA_MENU, LED_MODE_MENU, 0},
@@ -124,11 +124,7 @@ menu_item_t m_main_array[] =
 #ifdef SCREENSAVER_MENU_ENABLED
         {menu_main_description[2], MA_MENU, SCREENSAVER_MENU, 0},
 #endif
-#ifdef TFT_ENABLE
-        {menu_main_description[3], MA_FUNCTION, NONE, &menu_image_demo},
-#else
         {menu_main_description[3], MA_FUNCTION, NONE, &menu_berlin_dance},
-#endif
         {menu_main_description[4], MA_FUNCTION, NONE, &menu_exit},
         {0, MA_END, 0, 0}};
 // ------------------Bluetooth Menu-------------------------------
@@ -247,6 +243,37 @@ menu_item_t m_screensaver_array[] =
         {0, MA_END, 0, 0}};
 #endif
 
+// ------------------Mouse wiggle -------------------------------
+#define X(min)                              \
+  static menu_ret menu_wiggle_##min(void) \
+  {                                         \
+    mouse_wiggle_set(min);                  \
+    return mret_goto_main_menu;             \
+  }
+X(0) X(1) X(4) X(10)
+#undef X
+
+static const uint8_t menu_wiggle_minutes[] = {0, 1, 4, 10};
+
+static uint8_t menu_wiggle_current(void)
+{
+  for (uint8_t i = 0; i < sizeof(menu_wiggle_minutes); i++)
+  {
+    if (menu_wiggle_minutes[i] == mouse_wiggle_get())
+      return i;
+  }
+  return 0;
+}
+
+menu_item_t m_wiggle_array[] =
+    {
+        {"Off", MA_FUNCTION, NONE, &menu_wiggle_0},
+        {"After 1 min", MA_FUNCTION, NONE, &menu_wiggle_1},
+        {"After 4 min", MA_FUNCTION, NONE, &menu_wiggle_4},
+        {"After 10 min", MA_FUNCTION, NONE, &menu_wiggle_10},
+        {"Back", MA_FUNCTION, NONE, &menu_goto_main},
+        {0, MA_END, 0, 0}};
+
 // ----------------------------------- Menu Array ------------------------------------------
 
 menu_t menu_array[menu_num] =
@@ -259,6 +286,7 @@ menu_t menu_array[menu_num] =
 #ifdef SCREENSAVER_MENU_ENABLED
         {menu_titles[SCREENSAVER_MENU], menu_subtitles[SCREENSAVER_MENU], m_screensaver_array, menu_screensaver_current},
 #endif
+        {menu_titles[WIGGLE_MENU], menu_subtitles[WIGGLE_MENU], m_wiggle_array, menu_wiggle_current},
 };
 
 /*
@@ -512,6 +540,7 @@ uint8_t menu_selection2(u8g2_t *u8g2, menu_t current_menu)
   }
 }
 
+#ifndef TFT_ENABLE // menu_tft.c has the one for the colour screen
 void menu_screen()
 {
   uint8_t current_menu = MAIN_MENU;
@@ -564,6 +593,7 @@ void menu_screen()
   }
   ESP_LOGI("MENU_SCREEN", "Exit");
 }
+#endif
 
 void menu_command(encoder_state_t encoder_action)
 {
@@ -587,8 +617,11 @@ void menu_command(encoder_state_t encoder_action)
     break;
 
   default:
-    break;
+    return;
   }
+#ifdef TFT_ENABLE
+  menu_tft_event(menu_event);
+#endif
 }
 
 void menu_init(void)
@@ -616,81 +649,34 @@ menu_ret menu_exit(void)
   return mret_exit;
 }
 
-#ifdef TFT_ENABLE
-/* Flip through full screen images to show how fast the screen is. Turning the
- * left knob changes the speed and pressing it stops, then shows the timing. */
-menu_ret menu_image_demo(void)
-{
-  // Time from one image to the next. 0 is as fast as they will draw.
-  static const uint16_t interval_ms[] = {1000, 500, 250, 100, 50, 0};
-  const uint8_t last_speed = sizeof(interval_ms) / sizeof(interval_ms[0]) - 1;
-  uint8_t speed = 2;
-  uint32_t count = 0;
-  uint32_t slowest = 0;
-  uint64_t total = 0;
-  char line[MENU_CHAR_NUM];
-
-  menu_event = MENU_NONE;
-  while (menu_event != MENU_SELECT && menu_event != MENU_HOME)
-  {
-    const uint32_t started = esp_log_timestamp();
-    const uint32_t took = tft_demo_draw(count++);
-
-    total += took;
-    if (took > slowest)
-      slowest = took;
-
-    // Always sleep at least once, so lower priority tasks get to run.
-    do
-    {
-      vTaskDelay(1);
-
-      if (menu_event == MENU_DOWN || menu_event == MENU_UP)
-      {
-        if (menu_event == MENU_DOWN && speed < last_speed)
-          speed++;
-        else if (menu_event == MENU_UP && speed > 0)
-          speed--;
-        menu_event = MENU_NONE;
-        ESP_LOGI("MENU_DEMO", "interval %d ms", interval_ms[speed]);
-      }
-    } while (menu_event == MENU_NONE && esp_log_timestamp() - started < interval_ms[speed]);
-  }
-
-  const uint32_t average = total / count;
-  ESP_LOGI("MENU_DEMO", "%lu images, average %lu us, slowest %lu us",
-           (unsigned long)count, (unsigned long)average, (unsigned long)slowest);
-
-  const u8g2_uint_t width = u8g2_GetDisplayWidth(&u8g2);
-
-  u8g2_ClearBuffer(&u8g2);
-  u8g2_DrawUTF8Line(&u8g2, 0, 24, width, "Time to draw an image", 0, 0);
-  snprintf(line, sizeof(line), "Average %lu.%lu ms", (unsigned long)(average / 1000),
-           (unsigned long)(average % 1000 / 100));
-  u8g2_DrawUTF8Line(&u8g2, 0, 48, width, line, 0, 0);
-  snprintf(line, sizeof(line), "Slowest %lu.%lu ms", (unsigned long)(slowest / 1000),
-           (unsigned long)(slowest % 1000 / 100));
-  u8g2_DrawUTF8Line(&u8g2, 0, 62, width, line, 0, 0);
-  snprintf(line, sizeof(line), "Images drawn: %lu", (unsigned long)count);
-  u8g2_DrawUTF8Line(&u8g2, 0, 76, width, line, 0, 0);
-  u8g2_DrawUTF8Line(&u8g2, 0, 112, width, "Press to go back", 0, 0);
-  u8g2_SendBuffer(&u8g2);
-
-  menu_event = MENU_NONE;
-  while (menu_event != MENU_SELECT && menu_event != MENU_HOME)
-  {
-    vTaskDelay(pdMS_TO_TICKS(10));
-  }
-
-  return mret_none;
-}
-#endif
-
 // berlinDance() returns void, so it cannot sit in a menu_ret(*)(void) slot directly.
 menu_ret menu_berlin_dance(void)
 {
   berlinDance();
   return mret_none;
+}
+
+static bool agents_chosen = false;
+
+// Opens once the menu has closed, see oled_task()
+menu_ret menu_agents(void)
+{
+  agents_chosen = true;
+  return mret_exit;
+}
+
+// Closes the menu too, because using a knob again stops agent control
+menu_ret menu_agent_control(void)
+{
+  agent_control_start();
+  return mret_exit;
+}
+
+bool menu_agents_chosen(void)
+{
+  const bool chosen = agents_chosen;
+  agents_chosen = false;
+  return chosen;
 }
 
 menu_ret menu_goto_main(void) 
@@ -700,7 +686,7 @@ menu_ret menu_goto_main(void)
 
 // ------------------ Screensaver ------------------------------
 #ifdef SCREENSAVER_MENU_ENABLED
-static menu_ret menu_set_screensaver(uint16_t seconds)
+menu_ret menu_set_screensaver(uint16_t seconds)
 {
   esp_err_t error;
 
@@ -822,7 +808,7 @@ uint8_t menu_rgb_mode_current(void)
 
 /* ------------------ LED brightness ------------------------------ */
 
-static menu_ret menu_set_brightness(uint8_t percent)
+menu_ret menu_set_brightness(uint8_t percent)
 {
   rgb_mode_t led_mode;
 

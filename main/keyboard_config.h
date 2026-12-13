@@ -239,8 +239,9 @@ extern TaskHandle_t xKeyreportTask;
 #define MEM_KEYBOARD_TASK			1024*8
 #define	MEM_LEDS_TASK				1024*4
 #define MEM_ENCODER_TASK			1024*4
-#define MEM_OLED_TASK				1024*4
+#define MEM_OLED_TASK				1024*5
 #define MEM_GESTURE_TASK			1024*4
+#define MEM_AGENT_TASK				1024*4
 
 #define PRIOR_BASE					3
 #define PRIOR_WIFI_TASK				4
@@ -251,6 +252,7 @@ extern TaskHandle_t xKeyreportTask;
 #define PRIOR_ENCODER_TASK			4
 #define PRIOR_OLED_TASK				3
 #define PRIOR_GESTURE_TASK			4
+#define PRIOR_AGENT_TASK			4
 #define PRIOR_SCREENSAVER_TASK		2
 
 

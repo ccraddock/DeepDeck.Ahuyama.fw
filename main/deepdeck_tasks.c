@@ -33,6 +33,7 @@
 #include "keycode_conv.h"
 
 #include "gesture_handles.h"
+#include "agent_mode.h"
 
 static const char *TAG = "KeyReport";
 
@@ -85,6 +86,7 @@ bool screensaver_is_blanked(void)
 
 bool screensaver_wake(void)
 {
+	agent_mode_user_input(); // every key and knob handler ends up here
 	screensaver_notify_activity();
 
 	if (deepdeck_status == S_SCREENSAVER)
@@ -134,6 +136,30 @@ void oled_task(void *pvParameters)
 			oled_powered_down = false;
 		}
 
+#ifdef TFT_ENABLE
+		static bool control_shown = false;
+
+		if (agent_control_active() && deepdeck_status != S_SETTINGS)
+		{
+			agent_control_draw(!control_shown);
+			control_shown = true;
+			vTaskDelay(pdMS_TO_TICKS(100));
+			continue;
+		}
+		if (control_shown)
+		{
+			control_shown = false;
+			if (deepdeck_status == S_AGENTS)
+			{
+				agent_mode_draw(true);
+			}
+			else if (deepdeck_status == S_NORMAL)
+			{
+				ble_connected_oled();
+			}
+		}
+#endif
+
 		switch (deepdeck_status)
 		{
 		case S_NORMAL: // Normal mode, showing the keys
@@ -170,14 +196,24 @@ void oled_task(void *pvParameters)
 			vTaskDelay(pdMS_TO_TICKS(200));
 
 			menu_screen();
-			ble_connected_oled();
-
-			deepdeck_status = S_NORMAL;
+			if (menu_agents_chosen())
+			{
+				agent_mode_draw(true);
+				deepdeck_status = S_AGENTS;
+			}
+			else
+			{
+				ble_connected_oled();
+				deepdeck_status = S_NORMAL;
+			}
 			// release gesture sensor again
 			// apds9960_free();
 #ifdef GESTURE_ENABLE
 			config_interrup_pin();
 #endif
+			break;
+		case S_AGENTS: // Every key is a coding agent
+			agent_mode_draw(false);
 			break;
 		case S_SCREENSAVER:
 			// Power the panel down once, not on every pass of the loop - each
@@ -276,6 +312,14 @@ void key_reports(void *pvParameters)
 
 	while (1)
 	{
+		if (deepdeck_status == S_AGENTS)
+		{
+			// The keys pick an agent and type nothing
+			agent_mode_scan_keys();
+			vTaskDelay(pdMS_TO_TICKS(10));
+			continue;
+		}
+
 		memcpy(report_state, check_key_state(&key_layouts[current_layout]),
 			   sizeof report_state);
 
@@ -403,6 +447,9 @@ void encoder_report(void *pvParameters)
 				deepdeck_status = S_SETTINGS;
 				ESP_LOGI("Encoder 1", "setting mode");
 			}
+			else if (deepdeck_status == S_AGENTS && agent_mode_knob(0, (encoder_state_t)encoder1_status))
+			{
+			}
 			else
 			{
 				encoder_command(encoder1_status,
@@ -426,8 +473,13 @@ void encoder_report(void *pvParameters)
 
 			if (deepdeck_status == S_SETTINGS)
 			{
-				// The left knob drives the menu. Keep this one from typing
-				// on the computer while it is open.
+				// The left knob drives the menu. Pressing this one goes back,
+				// and turning it does nothing, so it cannot type on the
+				// computer while the menu is open.
+				if (encoder2_status == ENC_BUT_SHORT_PRESS)
+				{
+					menu_command(ENC_BUT_LONG_PRESS);
+				}
 			}
 			// Check if both encoder are pushed, to enter settings mode.
 			else if (encoder2_status == ENC_BUT_LONG_PRESS && encoder_push_state(encoder_a))
@@ -435,6 +487,9 @@ void encoder_report(void *pvParameters)
 				// Enter Setting mode.
 				deepdeck_status = S_SETTINGS;
 				ESP_LOGI("Encoder 2", "setting mode");
+			}
+			else if (deepdeck_status == S_AGENTS && agent_mode_knob(1, (encoder_state_t)encoder2_status))
+			{
 			}
 			else
 			{
@@ -528,6 +583,10 @@ void screensaver(void *pvParameters)
 		// Only count idle time in the normal view: 0 means the user turned the
 		// screensaver off, and blanking the screen out from under the settings
 		// menu would leave them navigating blind.
+		if (agent_control_active())
+		{
+			last_activity = esp_timer_get_time(); // its warning has to stay visible
+		}
 		if (screensaver_timeout_sec > 0 && deepdeck_status == S_NORMAL)
 		{
 			idle_time = esp_timer_get_time() - last_activity;

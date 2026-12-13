@@ -82,6 +82,13 @@ void hsv2rgb(uint32_t h, uint32_t s, uint32_t v, uint32_t *r, uint32_t *g, uint3
 
 void key_led_modes(void);
 
+/* Takes over the key lights while it returns true, after filling in a colour
+   for each one. The global brightness still applies. NULL if not used. */
+extern bool (*rgb_key_override)(uint8_t rgb[RGB_LED_KEYBOARD_NUMBER][3]);
+
+/* Blink the notification LEDs red, over whatever the mode does with them */
+extern volatile bool rgb_notification_alert;
+
 typedef struct rbg_key {
         uint16_t h;
         int8_t s;

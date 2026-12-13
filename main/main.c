@@ -78,6 +78,7 @@
 #include "gesture_handles.h"
 #include "wifi_handles.h"
 #include "server.h"
+#include "agent_mode.h"
 #include "spiffs.h"
 #include "u8g2_esp32_hal.h"
 
@@ -197,6 +198,8 @@ void app_main()
 	xTaskCreate(oled_task, "oled task", MEM_OLED_TASK, NULL,PRIOR_OLED_TASK, &xOledTask);
 	ESP_LOGI("Oled", "initialized");
 #endif
+
+	agent_mode_init();
 
 	// activate encoder functions
 #ifdef R_ENCODER_1

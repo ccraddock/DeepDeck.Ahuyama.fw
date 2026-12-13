@@ -293,8 +293,40 @@ static void paint_static_mode(uint8_t mode, const rgb_mode_t *led_mode)
     ESP_ERROR_CHECK(rgb_key->refresh(rgb_key, 100));
 }
 
+bool (*rgb_key_override)(uint8_t rgb[RGB_LED_KEYBOARD_NUMBER][3]) = NULL;
+volatile bool rgb_notification_alert = false;
+
+static void show_notification_alert(void)
+{
+    static bool shown = false;
+    static bool was_on = false;
+
+    if (rgb_notification_alert)
+    {
+        // Not dimmed: this one has to be seen
+        const bool on = (xTaskGetTickCount() / pdMS_TO_TICKS(400)) & 1;
+        if (!shown || on != was_on)
+        {
+            for (int i = 0; i < RGB_LED_NOTIFICATION_NUMBER; i++)
+            {
+                rgb_notif->set_pixel(rgb_notif, i, on ? 255 : 0, 0, 0);
+            }
+            rgb_notif->refresh(rgb_notif, 100);
+            was_on = on;
+        }
+        shown = true;
+    }
+    else if (shown)
+    {
+        rgb_notif->clear(rgb_notif, 100);
+        shown = false;
+    }
+}
+
 void key_led_modes(void)
 {
+    static uint8_t override_rgb[RGB_LED_KEYBOARD_NUMBER][3];
+    bool overridden = false;
     uint32_t red = 0;
     uint32_t green = 0;
     uint32_t blue = 0;
@@ -362,6 +394,25 @@ void key_led_modes(void)
             vTaskDelay(pdMS_TO_TICKS(RGB_LED_REFRESH_SPEED));
         }
 
+        show_notification_alert();
+
+        if (rgb_key_override != NULL && rgb_key_override(override_rgb))
+        {
+            for (int i = 0; i < RGB_LED_KEYBOARD_NUMBER; i++)
+            {
+                key_set_pixel(i, override_rgb[i][0], override_rgb[i][1], override_rgb[i][2]);
+            }
+            rgb_key->refresh(rgb_key, 100);
+            overridden = true;
+            continue;
+        }
+        if (overridden)
+        {
+            overridden = false;
+            rgb_key->clear(rgb_key, 100);
+            repaint = true;
+        }
+
         if (painted_layout != current_layout)
         {
             painted_layout = current_layout;
@@ -414,8 +465,11 @@ void key_led_modes(void)
                 // Write RGB values to strip driver
                 ESP_ERROR_CHECK(key_set_pixel(i, red, green, blue));
             }
-            ESP_ERROR_CHECK(notif_set_pixel(0, red, green, blue));
-            ESP_ERROR_CHECK(notif_set_pixel(1, red, green, blue));
+            if (!rgb_notification_alert)
+            {
+                ESP_ERROR_CHECK(notif_set_pixel(0, red, green, blue));
+                ESP_ERROR_CHECK(notif_set_pixel(1, red, green, blue));
+            }
 
             // Flush RGB values to LEDs
             ESP_ERROR_CHECK(rgb_key->refresh(rgb_key, 100));
