@@ -171,6 +171,9 @@ void rgb_key_led_init(void)
 {
     rmt_config_t config = RMT_DEFAULT_CONFIG_TX(KEYBOARD_RGB_GPIO, RMT_TX_CHANNEL_KEYPAD);
 
+    // 24 bits for each key, and the end
+    _Static_assert(RGB_LED_KEYBOARD_NUMBER * 24 < RMT_KEYPAD_MEM_BLOCKS * 64, "The keys do not fit in the memory");
+    config.mem_block_num = RMT_KEYPAD_MEM_BLOCKS;
     // set counter clock to 40MHz
     config.clk_div = 2;
 

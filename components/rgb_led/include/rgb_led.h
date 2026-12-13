@@ -25,8 +25,13 @@
 
 
 
+/* A channel can use the memory of the ones after it. The keys take all but the
+ * last, so that a whole picture fits and is ready before it is sent. With less,
+ * an interrupt has to add the rest within 40us, and when bluetooth held it up
+ * some keys flashed in random colours. */
 #define RMT_TX_CHANNEL_KEYPAD RMT_CHANNEL_0
-#define RMT_TX_CHANNEL_NOTIFICATION RMT_CHANNEL_1
+#define RMT_KEYPAD_MEM_BLOCKS 7
+#define RMT_TX_CHANNEL_NOTIFICATION RMT_CHANNEL_7
 
 #define RGB_LED_REFRESH_SPEED  (20) //default 30
 #define KEYBOARD_RGB_GPIO       17
