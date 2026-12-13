@@ -85,7 +85,8 @@ def main():
             shutil.rmtree(path, ignore_errors=True)
         return
     PROGRAM.mkdir(parents=True, exist_ok=True)
-    for name in ("deepdeckd.py", "agents.py", "keys.py", "link_bluez.py", "desktop_gnome.py", "hook.py", "deepdeck"):
+    for name in ("deepdeckd.py", "agents.py", "keys.py", "inputs.py", "link_bluez.py", "desktop_gnome.py", "hook.py", "deepdeck",
+                 "deepdeck-remote"):
         shutil.copy2(HERE / name, PROGRAM / name)
     shutil.copytree(HERE / "gnome-extension" / UUID, EXTENSION, dirs_exist_ok=True)
     for path in (SERVICE, COMMAND):

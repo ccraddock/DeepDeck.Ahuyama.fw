@@ -14,20 +14,17 @@ import threading
 import time
 
 import agents as ag
-import keys
+import inputs
 from desktop_gnome import Desktop
 from link_bluez import Link
 
 # Messages, see main/agent_mode.c
-AGENT, DETAIL, CLEAR, HEARTBEAT, PROMPT, GO, NOTE, MOUSE, KEYS = 0x01, 0x02, 0x03, 0x04, 0x06, 0x07, 0x08, 0x12, 0x13
+AGENT, DETAIL, CLEAR, HEARTBEAT, PROMPT, GO, NOTE, WIFI = 0x01, 0x02, 0x03, 0x04, 0x06, 0x07, 0x08, 0x09
 SELECT, CONTROL, ACTION, ACK = 0x81, 0x82, 0x83, 0x84
 APPROVE, ENTER, REJECT, STOP, DICTATE, TYPE_PROMPT = range(1, 7)
 
 PROMPTS_FILE = os.path.expanduser("~/.config/deepdeck/prompts.txt")
 PROMPT_NUMBER, PROMPT_LENGTH = 3, 80
-
-CHUNK = 40  # keys or mouse steps in one message, about a second's worth
-BUTTONS = {"left": 1, "right": 2, "middle": 4}
 
 
 def log(*args):
@@ -213,50 +210,45 @@ class DeepDeck:
         if command == "show":
             self.jobs.put(lambda: self.select(int(message["key"]) - 1))
             return {}
+        if command == "wifi":
+            network, password = message["network"].encode(), message["password"].encode()
+            if not 1 <= len(network) <= 32 or len(password) > 64 or b"\0" in network + password:
+                raise ValueError("a network name has 1 to 32 characters, and a password 64 at most")
+            if not self.link.send(bytes([WIFI]) + network + b"\0" + password):
+                raise RuntimeError("the DeepDeck is not connected")
+            return {}
         with self.input_lock:
             self.input(command, message)
         return {}
 
     def input(self, command, message):
-        if command == "type":
-            self.send_input(KEYS, b"", keys.text_to_keys(message["text"]))
-        elif command == "key":
-            self.send_input(KEYS, b"", [keys.combo_to_key(c) for c in message["keys"]])
-        elif command == "move":
-            self.move(message["x"], message["y"], message.get("relative", False), 0)
-        elif command == "click":
-            if "x" in message:
-                self.move(message["x"], message["y"], False, 0)
-            button = BUTTONS[message.get("button", "left")]
-            for _ in range(message.get("count", 1)):
-                self.send_input(MOUSE, bytes([button]), [(0, 0, 0)])
-                self.send_input(MOUSE, b"\0", [(0, 0, 0)])
+        if command == "move" and not message.get("relative"):
+            self.point(message["x"], message["y"])
         elif command == "drag":
-            button = BUTTONS[message.get("button", "left")]
-            self.send_input(MOUSE, bytes([button]), [(0, 0, 0)])
+            button = inputs.BUTTONS[message.get("button", "left")]
+            self.send_input(inputs.MOUSE, bytes([button]), [(0, 0, 0)])
             try:
-                self.move(message["x"], message["y"], False, button)
+                self.point(message["x"], message["y"], button)
             finally:
-                self.send_input(MOUSE, b"\0", [(0, 0, 0)])
-        elif command == "scroll":
-            step = 1 if message["amount"] > 0 else -1
-            self.send_input(MOUSE, b"\0", [(0, 0, step)] * abs(message["amount"]))
+                self.send_input(inputs.MOUSE, b"\0", [(0, 0, 0)])
         else:
-            raise ValueError(f"unknown command {command!r}")
+            if command == "click" and "x" in message:
+                self.point(message["x"], message["y"])
+            for action in inputs.actions(command, message):
+                self.send_input(*action)
 
     def send_input(self, kind, prefix, steps):
-        for i in range(0, len(steps), CHUNK):
+        for sequence, data in inputs.messages(kind, prefix, steps, self.sequence):
             self.check_allowed()
-            self.sequence = (self.sequence + 1) % 256
+            self.sequence = sequence
             while not self.ack.empty():
                 self.ack.get()
-            body = b"".join(bytes(v & 0xFF for v in step) for step in steps[i:i + CHUNK])
-            if not self.link.send(bytes([kind, self.sequence]) + prefix + body):
+            if not self.link.send(data):
                 raise RuntimeError("the DeepDeck is not connected")
             try:
                 while True:
-                    sequence, done = self.ack.get(timeout=5)
-                    if sequence == self.sequence:
+                    answered, done = self.ack.get(timeout=5)
+                    if answered == sequence:
                         break
             except queue.Empty:
                 raise RuntimeError("the DeepDeck did not answer") from None
@@ -274,13 +266,7 @@ class DeepDeck:
         if waiting:
             raise RuntimeError(f"refused while an agent is waiting for the user's answer ({', '.join(waiting)})")
 
-    def move(self, x, y, relative, button):
-        if relative:
-            while x or y:
-                dx, dy = max(-100, min(100, x)), max(-100, min(100, y))
-                self.send_input(MOUSE, bytes([button]), [(dx, dy, 0)])
-                x, y = x - dx, y - dy
-            return
+    def point(self, x, y, button=0):
         # The desktop speeds the pointer up, so look where it went and correct
         for _ in range(60):
             now_x, now_y = self.desktop.pointer()
@@ -288,7 +274,7 @@ class DeepDeck:
             if abs(dx) <= 1 and abs(dy) <= 1:
                 return
             step = [int(max(-60, min(60, d / 2))) or (d > 0) - (d < 0) for d in (dx, dy)]
-            self.send_input(MOUSE, bytes([button]), [(*step, 0)])
+            self.send_input(inputs.MOUSE, bytes([button]), [(*step, 0)])
             time.sleep(0.03)
         raise RuntimeError("the pointer did not get there, is it on the screen?")
 

@@ -5,6 +5,7 @@ Typing, keys and mouse only work while "Agent control" is on, which the user
 switches on in the DeepDeck's own menu. Any key or knob on it stops it.
 """
 import argparse
+import getpass
 import json
 import os
 import socket
@@ -17,6 +18,8 @@ def main():
     sub.add_parser("status", help="show the connection and the agents")
     p = sub.add_parser("show", help="bring up the window of the agent on a key")
     p.add_argument("key", type=int)
+    p = sub.add_parser("wifi", help="tell the DeepDeck which Wi-Fi network to use. Asks for the password")
+    p.add_argument("network")
     p = sub.add_parser("type", help="type text")
     p.add_argument("text")
     p = sub.add_parser("key", help="press keys one after the other, such as ctrl+s enter")
@@ -36,6 +39,8 @@ def main():
     p = sub.add_parser("scroll", help="scroll up, or down if negative")
     p.add_argument("amount", type=int)
     message = vars(parser.parse_args())
+    if message["cmd"] == "wifi":
+        message["password"] = getpass.getpass("Wi-Fi password: ")
     at = message.pop("at", [])
     if len(at) not in (0, 2):
         parser.error("give both x and y")

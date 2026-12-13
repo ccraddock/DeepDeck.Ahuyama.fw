@@ -1,5 +1,6 @@
 """Run with: python3 -m unittest test_host"""
 import io
+import queue
 import sys
 import threading
 import types
@@ -146,6 +147,62 @@ class Hook(unittest.TestCase):
         self.assertEqual(ask({"tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Why?"}]}})[1], "Why?")
         self.assertEqual(ask({"tool_name": "mcp__x"}), ("Wants to use", "mcp__x"))
         self.assertEqual(len(ask({"tool_name": "Bash", "tool_input": {"command": "x" * 500}})[1]), hook.TEXT_LENGTH)
+
+
+class Input(unittest.TestCase):
+    """What goes to the DeepDeck for each command, with one that answers at once"""
+
+    def setUp(self):
+        self.deck = deck = deepdeckd.DeepDeck.__new__(deepdeckd.DeepDeck)
+        self.sent, self.position, self.allowed = [], [0, 0], 1
+        deck.sequence, deck.ack = 254, queue.Queue()
+        deck.check_allowed = lambda: None
+        deck.desktop = types.SimpleNamespace(pointer=lambda: tuple(self.position))
+        deck.link = types.SimpleNamespace(send=self.send)
+
+    def send(self, data):
+        self.sent.append(data)
+        if data[0] == 0x12:
+            for i in range(3, len(data), 3):
+                for axis in (0, 1):
+                    self.position[axis] += (data[i + axis] + 128) % 256 - 128
+        self.deck.ack.put((data[1], self.allowed))
+        return True
+
+    def test_type(self):
+        self.deck.input("type", {"text": "ab" * 30})
+        self.assertEqual([len(m) for m in self.sent], [82, 42])
+        self.assertEqual([m[:2] for m in self.sent], [b"\x13\xff", b"\x13\0"])
+
+    def test_key(self):
+        self.deck.input("key", {"keys": ["ctrl+s"]})
+        self.assertEqual(self.sent, [b"\x13\xff\x01\x16"])
+
+    def test_move(self):
+        self.deck.input("move", {"x": -250, "y": 30, "relative": True})
+        self.assertEqual(self.position, [-250, 30])
+        self.deck.input("move", {"x": 400, "y": 300})
+        self.assertTrue(abs(self.position[0] - 400) <= 1 and abs(self.position[1] - 300) <= 1)
+
+    def test_click(self):
+        self.deck.input("click", {"x": 50, "y": 50, "button": "right", "count": 2})
+        self.assertEqual([m[2] for m in self.sent[-4:]], [2, 0, 2, 0])
+        self.assertTrue(abs(self.position[0] - 50) <= 1)
+
+    def test_drag_lets_go_at_the_end(self):
+        self.deck.input("drag", {"x": 90, "y": 0})
+        self.assertEqual({m[2] for m in self.sent[:-1]}, {1})
+        self.assertEqual(self.sent[-1][2], 0)
+
+    def test_scroll(self):
+        self.deck.input("scroll", {"amount": -3})
+        self.assertEqual(self.sent[0][2:], b"\0" + b"\0\0\xff" * 3)
+
+    def test_stopped(self):
+        self.allowed = 0
+        with self.assertRaises(RuntimeError):
+            self.deck.input("type", {"text": "a" * 100})
+        self.assertEqual(len(self.sent), 1)
 
 
 class Keys(unittest.TestCase):

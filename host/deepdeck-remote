@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Type and use the mouse on somebody's computer through their DeepDeck, over Wi-Fi.
+
+The DeepDeck types on the computer it is connected to by Bluetooth, which need
+not be this one. It only does so while "Agent control" is on, which its user
+switches on in its own menu, and stops when they touch any key or knob.
+
+Pair once, with the code from Settings > Wi-Fi > Pair a computer.
+Needs Python 3.13 or newer. The mouse can only be moved from where it is.
+"""
+import argparse
+import getpass
+import hashlib
+import hmac
+import json
+import os
+import socket
+import ssl
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import inputs  # noqa: E402
+
+PORT = 7723
+PAIRED = 0x90
+CODE_LENGTH = 20
+FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "deepdeck" / "remote.json"
+
+
+class Refused(Exception):
+    pass
+
+
+def code_key(code):
+    plain = "".join(c for c in code.upper() if c.isalnum())
+    if len(plain) != CODE_LENGTH:
+        raise Refused(f"the code has {CODE_LENGTH} letters and digits, this has {len(plain)}")
+    return hmac.digest(b"deepdeck pairing 1", plain.encode(), hashlib.sha256)
+
+
+class Connection:
+    """TLS with a key both sides have, so each knows who the other is"""
+
+    def __init__(self, host, name, key, timeout=15):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False  # there are no certificates, the key does it
+        context.verify_mode = ssl.CERT_NONE
+        context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1_2
+        context.set_ciphers("ECDHE-PSK-CHACHA20-POLY1305")
+        context.set_psk_client_callback(lambda hint: (name, key))
+        address, _, port = host.partition(":")
+        self.data = b""
+        self.control = 0
+        self.sequence = 0
+        raw = socket.create_connection((address, int(port or PORT)), timeout)
+        try:
+            self.socket = context.wrap_socket(raw)
+        except (ssl.SSLError, ConnectionError, TimeoutError):
+            raw.close()
+            raise
+
+    def receive(self):
+        while not self.data or len(self.data) <= self.data[0]:
+            part = self.socket.recv(1024)
+            if not part:
+                raise Refused("the DeepDeck closed the connection")
+            self.data += part
+        size = self.data[0] + 1
+        message, self.data = self.data[1:size], self.data[size:]
+        if message[0] == inputs.CONTROL:
+            self.control = (message[2] | message[3] << 8) if message[1] else 0
+        return message
+
+    def wait_for(self, kind):
+        while True:
+            message = self.receive()
+            if message and message[0] == kind:
+                return message
+
+    def run(self, command, message):
+        todo = list(inputs.actions(command, message))  # so a mistake stops all of it
+        for kind, prefix, steps in todo:
+            for self.sequence, data in inputs.messages(kind, prefix, steps, self.sequence):
+                self.socket.sendall(bytes([len(data)]) + data)
+                while True:
+                    ack = self.wait_for(inputs.ACK)
+                    if ack[1] == self.sequence:
+                        break
+                if not ack[2]:
+                    raise Refused("refused. Agent control may be off or just stopped, the DeepDeck's user switches it on"
+                                  " in its menu. It also refuses while an agent waits for their answer, or with no"
+                                  " computer on Bluetooth. Some of it may have been entered")
+
+
+def pair(host, code=None):
+    key = code_key(code or getpass.getpass("Code on the DeepDeck: "))
+    try:
+        connection = Connection(host, "pair", key)
+        message = connection.wait_for(PAIRED)
+    except (ssl.SSLError, ConnectionError):
+        raise Refused("the DeepDeck did not accept the code. It works once, and only while it is on the screen") from None
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary = FILE.with_suffix(".new")
+    temporary.unlink(missing_ok=True)
+    with open(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        json.dump({"host": host, "name": chr(48 + message[1]), "key": message[2:34].hex()}, f)
+    temporary.replace(FILE)
+    connection.socket.close()
+
+
+def connect(host=None):
+    try:
+        saved = json.loads(FILE.read_text())
+    except FileNotFoundError:
+        raise Refused("not paired yet. On the DeepDeck: Settings > Wi-Fi > Pair a computer. Then here: deepdeck-remote pair") from None
+    try:
+        connection = Connection(host or saved["host"], saved["name"], bytes.fromhex(saved["key"]))
+        connection.wait_for(inputs.CONTROL)  # it starts with this
+        return connection
+    except (ssl.SSLError, ConnectionResetError):
+        raise Refused("the DeepDeck does not know this computer any more, pair it again") from None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--host", help="name or address, deepdeck.local when pairing")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("pair", help="use the code on the DeepDeck's screen, once")
+    sub.add_parser("status", help="can it be reached, and is agent control on?")
+    p = sub.add_parser("type", help="type text")
+    p.add_argument("text")
+    p = sub.add_parser("key", help="press keys one after the other, such as ctrl+s enter")
+    p.add_argument("keys", nargs="+")
+    p = sub.add_parser("move", help="move the pointer by this much")
+    p.add_argument("x", type=int)
+    p.add_argument("y", type=int)
+    p = sub.add_parser("click", help="click where the pointer is")
+    p.add_argument("--button", choices=tuple(inputs.BUTTONS), default="left")
+    p.add_argument("--count", type=int, choices=(1, 2, 3), default=1)
+    p = sub.add_parser("scroll", help="scroll up, or down if negative")
+    p.add_argument("amount", type=int)
+    message = vars(parser.parse_args())
+    host, command = message.pop("host"), message.pop("cmd")
+
+    if not getattr(ssl, "HAS_PSK", False):
+        sys.exit("This needs Python 3.13 or newer")
+    try:
+        if command == "pair":
+            pair(host or "deepdeck.local")
+            print("Paired")
+        elif command == "status":
+            connection = connect(host)
+            print(json.dumps({"connected": True, "agent_control_seconds": connection.control}))
+        else:
+            connect(host).run(command, message)
+    except (Refused, ValueError) as error:
+        sys.exit(str(error))
+    except OSError as error:
+        sys.exit(f"cannot reach the DeepDeck: {error}")
+
+
+if __name__ == "__main__":
+    main()

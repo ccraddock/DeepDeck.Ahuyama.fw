@@ -23,6 +23,7 @@
 #include "nvs_keymaps.h"
 #include "tft_demo.h"
 #include "ui.h"
+#include "wifi_link.h"
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define ROWS 4 // of a list on the screen
@@ -40,12 +41,16 @@ void menu_tft_event(menu_event_t event)
 	}
 }
 
-static menu_event_t wait_event(void)
+static menu_event_t wait_event_for(int ms)
 {
 	menu_event_t event;
 
-	xQueueReceive(events, &event, portMAX_DELAY);
-	return event;
+	return xQueueReceive(events, &event, ms > 0 ? pdMS_TO_TICKS(ms) : portMAX_DELAY) ? event : MENU_NONE;
+}
+
+static menu_event_t wait_event(void)
+{
+	return wait_event_for(0);
 }
 
 // Takes every turn waiting, so drawing never lags behind the knob
@@ -155,7 +160,7 @@ typedef struct
 {
 	const char *name;
 	show_t show;
-	char value[12];
+	char value[20];
 	uint32_t color;
 } row_t;
 
@@ -163,11 +168,12 @@ typedef struct
 {
 	const char *title;
 	const char *right;
-	const row_t *rows;
+	row_t *rows;
 	int count;
 	int selected;
 	int first;	// on the screen
 	int active; // gets a mark, -1 for none
+	void (*update)(row_t *rows); // called twice a second, for values that change by themselves
 } list_t;
 
 static void draw_list(const void *context)
@@ -257,9 +263,13 @@ static int run_list(list_t *list)
 		list->selected = limit(list->selected, 0, list->count - 1);
 		list->first = limit(list->first, list->selected - ROWS + 1, list->selected);
 		list->first = limit(list->first, 0, list->count > ROWS ? list->count - ROWS : 0);
+		if (list->update != NULL)
+		{
+			list->update(list->rows);
+		}
 		ui_render(draw_list, list);
 
-		const menu_event_t event = wait_event();
+		const menu_event_t event = wait_event_for(list->update != NULL ? 500 : 0);
 		if (event == MENU_SELECT)
 		{
 			return list->selected;
@@ -543,6 +553,119 @@ static void run_image_demo(void)
 	} while (event != MENU_SELECT && event != MENU_HOME);
 }
 
+// ------------------ Wi-Fi ---------------------------------------------------
+
+typedef struct
+{
+	char code[WIFI_LINK_CODE_LEN + 1];
+	pairing_t state;
+	bool connected;
+} pair_view_t;
+
+static void draw_pairing(const void *context)
+{
+	const pair_view_t *view = context;
+	char line[16];
+
+	ui_fill(UI_BG);
+	ui_header("Pair a computer", NULL);
+	if (view->state == PAIRING_WAITING)
+	{
+		ui_text(80, 27, view->connected ? "Run this on the computer:" : "Waiting for Wi-Fi...", &ui_font_small, UI_DIM, UI_CENTER, 0);
+		ui_text(80, 40, "deepdeck-remote pair", &ui_font_normal, UI_TEXT, UI_CENTER, 0);
+		ui_text(80, 56, "and type this code:", &ui_font_small, UI_DIM, UI_CENTER, 0);
+		ui_box(8, 65, 144, 42, 6, UI_ACCENT_BG);
+		ui_frame(8, 65, 144, 42, 6, 1.6f, UI_ACCENT);
+		snprintf(line, sizeof(line), "%.15s", view->code); // three groups and then two
+		ui_text(80, 77, line, &ui_font_bold, UI_TEXT, UI_CENTER, 0);
+		ui_text(80, 95, view->code + 15, &ui_font_bold, UI_TEXT, UI_CENTER, 0);
+		ui_text(80, 119, "Works once, for 3 minutes", &ui_font_small, UI_DIM, UI_CENTER, 0);
+		return;
+	}
+	ui_dot(80, 54, 18, view->state == PAIRING_DONE ? UI_GREEN : UI_RED);
+	if (view->state == PAIRING_DONE)
+	{
+		ui_line(72, 54, 78, 60, 3, UI_TEXT);
+		ui_line(78, 60, 89, 48, 3, UI_TEXT);
+	}
+	else
+	{
+		ui_line(74, 48, 86, 60, 3, UI_TEXT);
+		ui_line(86, 48, 74, 60, 3, UI_TEXT);
+	}
+	ui_text(80, 88, view->state == PAIRING_DONE ? "Paired" : "Not paired", &ui_font_bold, UI_TEXT, UI_CENTER, 0);
+	ui_text(80, 119, "Press to go back", &ui_font_small, UI_DIM, UI_CENTER, 0);
+}
+
+static void run_pairing(void)
+{
+	static pair_view_t view;
+	menu_event_t event;
+
+	if (wifi_link_full())
+	{
+		row_t back[] = {{.name = "Forget them first"}};
+		list_t full = {.title = "No room for more", .rows = back, .count = COUNT(back), .active = -1};
+
+		run_list(&full);
+		return;
+	}
+	wifi_link_enable(true);
+	wifi_link_pair(view.code);
+	do
+	{
+		view.state = wifi_link_pairing();
+		view.connected = wifi_link_connected();
+		ui_render(draw_pairing, &view);
+		event = wait_event_for(500);
+	} while (event != MENU_SELECT && event != MENU_HOME);
+	wifi_link_stop_pairing();
+	memset(&view, 0, sizeof(view));
+}
+
+static void update_wifi(row_t *rows)
+{
+	wifi_link_status(rows[0].value, sizeof(rows[0].value));
+	snprintf(rows[2].value, sizeof(rows[2].value), "%d", wifi_link_computers());
+}
+
+static void run_wifi(void)
+{
+	row_t rows[] = {
+		{.name = "Wi-Fi", .show = SHOW_TEXT},
+		{.name = "Pair a computer"},
+		{.name = "Computers", .show = SHOW_TEXT},
+	};
+	list_t list = {.title = "Wi-Fi", .rows = rows, .count = COUNT(rows), .active = -1, .update = update_wifi};
+
+	while (1)
+	{
+		switch (run_list(&list))
+		{
+		case 0:
+			wifi_link_enable(!wifi_link_enabled());
+			break;
+		case 1:
+			run_pairing();
+			break;
+		case 2:
+			if (wifi_link_computers() > 0)
+			{
+				row_t choices[] = {{.name = "Keep them"}, {.name = "Forget them all"}};
+				list_t ask = {.title = "Paired computers", .rows = choices, .count = COUNT(choices), .active = -1};
+
+				if (run_list(&ask) == 1)
+				{
+					wifi_link_forget_computers();
+				}
+			}
+			break;
+		default:
+			return;
+		}
+	}
+}
+
 // @return true if the menu should close
 static bool run_settings(void)
 {
@@ -550,6 +673,7 @@ static bool run_settings(void)
 	{
 		CONTROL,
 		WIGGLE,
+		WIFI,
 #ifdef SCREENSAVER_SECS
 		SCREEN_OFF,
 #endif
@@ -560,6 +684,7 @@ static bool run_settings(void)
 	row_t rows[ROW_NUM] = {
 		[CONTROL] = {.name = "Agent control", .show = SHOW_TEXT, .value = "5 min"},
 		[WIGGLE] = {.name = "Mouse wiggle", .show = SHOW_TEXT},
+		[WIFI] = {.name = "Wi-Fi", .show = SHOW_TEXT},
 #ifdef SCREENSAVER_SECS
 		[SCREEN_OFF] = {.name = "Screen off", .show = SHOW_TEXT},
 #endif
@@ -576,8 +701,12 @@ static bool run_settings(void)
 		static const uint16_t screen_times[] = {0, 30, 60, 600, 1800};
 		minutes_text(rows[SCREEN_OFF].value, sizeof(rows[SCREEN_OFF].value), screensaver_get_timeout_sec());
 #endif
+		snprintf(rows[WIFI].value, sizeof(rows[WIFI].value), wifi_link_enabled() ? "On" : "Off");
 		switch (run_list(&list))
 		{
+		case WIFI:
+			run_wifi();
+			break;
 		case CONTROL:
 			// Closes the menu too, because using a knob again stops it
 			agent_control_start();

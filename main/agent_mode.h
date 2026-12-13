@@ -50,6 +50,15 @@ bool agent_mode_on(void);
 /** Is any agent waiting for the user? */
 bool agent_mode_needs_user(void);
 
+/**
+ * A message from a paired computer over Wi-Fi, see wifi_link.h. It can type and
+ * use the mouse while agent control is on and no agent is waiting for an
+ * answer, and nothing else.
+ */
+void agent_mode_remote(const uint8_t *data, uint16_t length);
+/** Tell a computer that just connected whether agent control is on */
+void agent_mode_remote_hello(void);
+
 /** Draw the agent screen if anything on it has changed. @param force always,
  * after something else was on the screen */
 void agent_mode_draw(bool force);

@@ -20,6 +20,7 @@
 #include "menu.h"
 #include "oled_tasks.h"
 #include "rgb_led.h"
+#include "wifi_link.h"
 #ifdef TFT_ENABLE
 #include "ui.h"
 #endif
@@ -30,6 +31,7 @@ static const char *TAG = "agent";
 #define MSG_AGENT 0x01	   // slot, state, name
 #define MSG_DETAIL 0x02	   // slot, question id, kind, title, 0, text
 #define MSG_CLEAR 0x03	   // remove every agent
+#define MSG_WIFI 0x09	   // network name, 0, password
 #define MSG_HEARTBEAT 0x04 // whole minutes the computer has been idle
 #define MSG_PROMPT 0x06	   // index, text
 #define MSG_GO 0x07		   // sequence: the window is ready for the action asked for
@@ -58,6 +60,7 @@ static const char *TAG = "agent";
 
 typedef struct
 {
+	bool remote; // came over Wi-Fi
 	uint8_t length;
 	uint8_t data[AGENT_LINK_MAX_MSG];
 } message_t;
@@ -179,6 +182,7 @@ static void control_report(void)
 	const uint8_t message[] = {MSG_CONTROL, control_on, left & 0xFF, left >> 8};
 
 	agent_link_send(message, sizeof(message));
+	wifi_link_send(message, sizeof(message));
 	rgb_notification_alert = control_on;
 #ifndef TFT_ENABLE // has a whole screen for it
 	wifi_connected_oled(control_on ? "AGENT CONTROL" : "");
@@ -382,8 +386,28 @@ static void on_receive(const uint8_t *data, uint16_t length)
 	}
 	m.length = length;
 	memcpy(m.data, data, length);
+	m.remote = false;
 	// The computer waits for each reply, so the queue only fills if it misbehaves
 	xQueueSend(messages, &m, 0);
+}
+
+void agent_mode_remote(const uint8_t *data, uint16_t length)
+{
+	message_t m;
+
+	if (length < 2 || length > sizeof(m.data) || (data[0] != MSG_KEYS && data[0] != MSG_MOUSE))
+	{
+		return;
+	}
+	m.length = length;
+	memcpy(m.data, data, length);
+	m.remote = true;
+	xQueueSend(messages, &m, 0);
+}
+
+void agent_mode_remote_hello(void)
+{
+	control_report();
 }
 
 static void forget_agents(void)
@@ -446,6 +470,23 @@ static void handle(const message_t *m)
 		}
 		break;
 
+	case MSG_WIFI:
+	{
+		char text[100];
+		const size_t size = m->length - 1;
+
+		if (size < sizeof(text))
+		{
+			memcpy(text, &m->data[1], size);
+			text[size] = '\0';
+			const size_t name = strlen(text);
+			const bool ok = name < size && wifi_link_set_network(text, text + name + 1);
+			ESP_LOGI(TAG, "wifi network %s", ok ? "saved" : "not saved");
+			memset(text, 0, sizeof(text));
+		}
+		break;
+	}
+
 	case MSG_GO:
 		if (m->length >= 2 && pending.action != DO_NOTHING && m->data[1] == pending.sequence &&
 			now_ms() - pending.since < ACTION_WAIT_MS)
@@ -480,10 +521,19 @@ static void handle(const message_t *m)
 	case MSG_MOUSE:
 		if (m->length >= 2)
 		{
-			const uint8_t done = do_input(m);
+			// The program on this computer checks this itself, with a message
+			const bool allowed = !m->remote || (!agent_mode_needs_user() && halBLEIsConnected() != 0);
+			const uint8_t done = allowed && do_input(m);
 			const uint8_t reply[] = {MSG_ACK, m->data[1], done};
 
-			agent_link_send(reply, sizeof(reply));
+			if (m->remote)
+			{
+				wifi_link_send(reply, sizeof(reply));
+			}
+			else
+			{
+				agent_link_send(reply, sizeof(reply));
+			}
 		}
 		break;
 
@@ -1098,4 +1148,5 @@ void agent_mode_init(void)
 	xTaskCreate(agent_task, "agent", MEM_AGENT_TASK, NULL, PRIOR_AGENT_TASK, NULL);
 	rgb_key_override = key_lights;
 	agent_link_set_rx_callback(on_receive);
+	wifi_link_init();
 }
