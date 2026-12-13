@@ -23,6 +23,8 @@
 #include "wifi_link.h"
 #ifdef TFT_ENABLE
 #include "ui.h"
+#else
+#include "oled_ui.h"
 #endif
 
 static const char *TAG = "agent";
@@ -184,9 +186,6 @@ static void control_report(void)
 	agent_link_send(message, sizeof(message));
 	wifi_link_send(message, sizeof(message));
 	rgb_notification_alert = control_on;
-#ifndef TFT_ENABLE // has a whole screen for it
-	wifi_connected_oled(control_on ? "AGENT CONTROL" : "");
-#endif
 	changed = true;
 }
 
@@ -630,9 +629,7 @@ static void key_pressed(uint8_t row, uint8_t col)
 
 			selected = slot;
 			note_since = 0;
-#ifdef TFT_ENABLE
 			view = VIEW_ONE;
-#endif
 			changed = true;
 			agent_link_send(message, sizeof(message));
 			ESP_LOGI(TAG, "selected %d", slot);
@@ -851,9 +848,6 @@ static bool key_lights(uint8_t rgb[RGB_LED_KEYBOARD_NUMBER][3])
 	return true;
 }
 
-#ifdef TFT_ENABLE
-static const uint32_t state_colors[AGENT_STATE_NUM] = {UI_CARD_OFF, UI_GREEN, UI_BLUE, UI_BRIGHT_GREEN, UI_RED};
-
 // A copy, so nothing changes half way down the screen
 typedef struct
 {
@@ -864,6 +858,9 @@ typedef struct
 	view_t view;
 	bool linked;
 } snapshot_t;
+
+#ifdef TFT_ENABLE
+static const uint32_t state_colors[AGENT_STATE_NUM] = {UI_CARD_OFF, UI_GREEN, UI_BLUE, UI_BRIGHT_GREEN, UI_RED};
 
 static void draw_all(const void *context)
 {
@@ -1009,6 +1006,146 @@ static void draw_prompts(const void *context)
 		}
 	}
 }
+#else
+static void cell_text(int x, int y, const char *text, const uint8_t *font)
+{
+	char part[7]; // what fits, dots would leave even less of it
+
+	snprintf(part, sizeof(part), "%.6s", text);
+	ui_text(x + 16, y, part, font, UI_CENTER, 0);
+}
+
+// One cell for each key
+static void draw_all(const void *context)
+{
+	static const char *const states[AGENT_STATE_NUM] = {"", "idle", "busy", "done", "ASKS"};
+	const snapshot_t *s = context;
+	int count = 0;
+
+	for (int i = 0; i < AGENT_SLOTS; i++)
+	{
+		count += s->agents[i].state != AGENT_NONE;
+	}
+	if (count == 0)
+	{
+		ui_header("Agents", "layer >");
+		ui_text(64, 33, s->linked ? "No agents running" : "No link to computer", OLED_NORMAL, UI_CENTER, 0);
+		ui_text(64, 50, s->linked ? "Start Claude or Codex" : "Is its program running?", OLED_SMALL, UI_CENTER, 0);
+		return;
+	}
+	for (int i = 0; i < AGENT_SLOTS; i++)
+	{
+		const agent_t *agent = &s->agents[i];
+		const int x = i % 4 * 32, y = i / 4 * 16;
+
+		if (i == LAYER_SLOT)
+		{
+			cell_text(x, y + 10, "layer", OLED_TINY);
+		}
+		else if (agent->state == AGENT_NONE)
+		{
+			u8g2_DrawPixel(&u8g2, x + 16, y + 8);
+		}
+		else
+		{
+			if (agent->state == AGENT_NEEDS)
+			{
+				u8g2_DrawBox(&u8g2, x, y, 32, 15);
+				ui_inverse(true);
+			}
+			cell_text(x, y + 7, agent->name, OLED_SMALL);
+			cell_text(x, y + 14, states[agent->state], OLED_TINY);
+			ui_inverse(false);
+		}
+	}
+}
+
+static void draw_one(const void *context)
+{
+	static const char *const buttons[] = {
+		[DO_NOTHING] = "",
+		[DO_APPROVE] = "Approve",
+		[DO_ENTER] = "Enter",
+		[DO_REJECT] = "Reject",
+		[DO_STOP] = "Stop",
+		[DO_DICTATE] = "Dictate",
+		[DO_PROMPT] = "",
+		[DO_SHOW_PROMPTS] = "Prompts",
+		[DO_BACK] = "Back",
+	};
+	static const char *const states[AGENT_STATE_NUM] = {"", "Idle", "Busy", "Finished", "Needs you"};
+	static const char *const says[AGENT_STATE_NUM] = {"", "Ready", "Working on it", "Have a look", "Waiting for you"};
+	const snapshot_t *s = context;
+	const agent_t *agent = &s->agents[s->selected];
+	action_t actions[6];
+
+	if (agent->state == AGENT_NEEDS)
+	{
+		u8g2_DrawBox(&u8g2, 0, 0, OLED_W, 10);
+		ui_inverse(true);
+	}
+	ui_text(126, 8, states[agent->state], OLED_SMALL, UI_RIGHT, 0);
+	ui_text(2, 8, agent->name, OLED_NORMAL, UI_LEFT, 120 - ui_text_width(states[agent->state], OLED_SMALL));
+	ui_inverse(false);
+
+	if (agent->state == AGENT_NEEDS && agent->kind != ASK_NOTHING)
+	{
+		// As large as it fits, because it has to be read before it is approved
+		ui_text(0, 17, agent->title, OLED_TINY, UI_LEFT, OLED_W);
+		if (ui_paragraph(0, 25, OLED_W, 8, 3, agent->text, OLED_SMALL, false) <= 3)
+		{
+			ui_paragraph(0, 25, OLED_W, 8, 3, agent->text, OLED_SMALL, true);
+		}
+		else
+		{
+			ui_paragraph(0, 23, OLED_W, 6, 4, agent->text, OLED_TINY, true);
+		}
+	}
+	else
+	{
+		u8g2_DrawHLine(&u8g2, 0, 10, OLED_W);
+		ui_text(64, 30, says[agent->state], OLED_NORMAL, UI_CENTER, 0);
+	}
+
+	get_actions(agent, actions);
+	for (int i = 0; i < 6; i++)
+	{
+		const int x = i % 3 * 43, y = 43 + i / 3 * 11;
+
+		if (actions[i] != DO_NOTHING)
+		{
+			u8g2_DrawFrame(&u8g2, x, y, 42, 10);
+			ui_text(x + 21, y + 8, buttons[actions[i]], OLED_SMALL, UI_CENTER, 0);
+		}
+	}
+	if (s->note[0] != '\0')
+	{
+		// Over the question, because it is about the key just pressed
+		u8g2_DrawBox(&u8g2, 0, 11, OLED_W, 31);
+		ui_inverse(true);
+		ui_paragraph(4, 24, 120, 12, 2, s->note, OLED_NORMAL, true);
+		ui_inverse(false);
+	}
+}
+
+// One line for each row of keys
+static void draw_prompts(const void *context)
+{
+	const snapshot_t *s = context;
+
+	for (int i = 0; i < PROMPTS; i++)
+	{
+		const int y = i * 17;
+
+		if (s->prompts[i][0] != '\0')
+		{
+			ui_paragraph(0, y + 7, OLED_W, 8, 2, s->prompts[i], OLED_SMALL, true);
+		}
+		u8g2_DrawHLine(&u8g2, 0, y + 16, OLED_W);
+	}
+	ui_text(64, 61, "Back", OLED_NORMAL, UI_CENTER, 0);
+}
+#endif
 
 void agent_mode_draw(bool force)
 {
@@ -1045,6 +1182,7 @@ static void draw_control(const void *context)
 	char text[24];
 
 	snprintf(text, sizeof(text), "%lu:%02lu", (unsigned long)(left / 60), (unsigned long)(left % 60));
+#ifdef TFT_ENABLE
 	ui_fill(0x3C0E14);
 	ui_box(3, 3, 154, 122, 8, 0x180E14);
 	ui_frame(3, 3, 154, 122, 8, 2, UI_RED);
@@ -1057,6 +1195,15 @@ static void draw_control(const void *context)
 		ui_box(16, 87, 128.0f * left * 1000 / CONTROL_TIME_MS, 5, 2.5f, UI_RED);
 	}
 	ui_text(80, 107, "Press any key to stop", &ui_font_normal, UI_TEXT, UI_CENTER, 0);
+#else
+	u8g2_DrawBox(&u8g2, 0, 0, OLED_W, 12);
+	ui_inverse(true);
+	ui_text(64, 10, "AGENT CONTROL", u8g2_font_7x13B_tf, UI_CENTER, 0);
+	ui_inverse(false);
+	ui_text(64, 36, text, OLED_HUGE, UI_CENTER, 0);
+	u8g2_DrawBox(&u8g2, 0, 42, OLED_W * left * 1000 / CONTROL_TIME_MS, 3);
+	ui_text(64, 60, "Any key stops it", OLED_NORMAL, UI_CENTER, 0);
+#endif
 }
 
 void agent_control_draw(bool force)
@@ -1075,42 +1222,6 @@ void agent_control_draw(bool force)
 		ui_render(draw_control, &left);
 	}
 }
-#else
-/* The plain version, for the OLED. It has no single agent screen. */
-void agent_mode_draw(bool force)
-{
-	static const char *const labels[AGENT_STATE_NUM] = {"", "idle", "busy", "finished", "NEEDS YOU"};
-	char line[32];
-	uint8_t y = 26;
-
-	if (!changed && !force)
-	{
-		return;
-	}
-	changed = false;
-
-	u8g2_ClearBuffer(&u8g2);
-	u8g2_SetFont(&u8g2, u8g2_font_6x10_tf);
-	u8g2_DrawStr(&u8g2, 0, 9, control_on ? "AGENTS  CONTROL ON" : "AGENTS");
-	u8g2_DrawHLine(&u8g2, 0, 12, u8g2_GetDisplayWidth(&u8g2));
-
-	if (!host_alive)
-	{
-		u8g2_DrawStr(&u8g2, 0, y, "No link to computer");
-	}
-	for (uint8_t i = 0; i < AGENT_SLOTS && y < u8g2_GetDisplayHeight(&u8g2); i++)
-	{
-		if (agents[i].state != AGENT_NONE)
-		{
-			snprintf(line, sizeof(line), "%c%.14s", i == selected ? '>' : ' ', agents[i].name);
-			u8g2_DrawUTF8(&u8g2, 0, y, line);
-			u8g2_DrawStr(&u8g2, 104, y, labels[agents[i].state]);
-			y += 12;
-		}
-	}
-	u8g2_SendBuffer(&u8g2);
-}
-#endif
 
 // ------------------ Settings ------------------------------------------------
 

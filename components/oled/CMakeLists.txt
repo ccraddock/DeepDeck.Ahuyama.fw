@@ -1,4 +1,5 @@
 idf_component_register(SRCS "oled_tasks.c"
+                            "oled_ui.c"
                             "u8g2_bitmap.c"
                             "u8g2_box.c"
                             "u8g2_buffer.c"

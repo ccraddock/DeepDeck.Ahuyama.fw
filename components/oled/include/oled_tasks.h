@@ -27,42 +27,13 @@ extern u8g2_t u8g2; // a structure which will contain all the data for one displ
  * */
 void init_oled(const u8g2_cb_t *rotation);
 
-/** @brief deinitialize the oled screen
+/** @brief Set the address shown next to the name. Safe from any task
  * */
-
-void deinit_oled(void);
-
-/** @brief connecting waiting animation
- * */
-void waiting_oled(void);
-
-/** @brief connected graphic
- * */
-void ble_connected_oled(void);
-
-// /** @brief connected graphic
-//  * */
-// void ble_slave_oled(void);
-
-/**
- * @brief
- *
- */
 void wifi_connected_oled(char *ip_char);
 
-/**
- * @brief True once if the wifi status shown on screen has changed since the
- *        last call. Consumed by oled_task, which owns all drawing.
- */
-bool oled_wifi_status_changed(void);
-
-/** @brief running oled task
+/** @brief What wifi_connected_oled() was last given
  * */
-void update_oled(void);
-
-/** @brief Generate Splash Screen
- * */
-void splashScreen(void);
+const char *oled_wifi_status(void);
 
 /** @brief Generate Berlin Dance
  * */
@@ -71,10 +42,6 @@ void berlinDance(void);
 /** @brief Queue for sending layer to oled
  **/
 extern QueueHandle_t layer_recieve_q;
-
-/** @brief Queue for sending led status to oled
- **/
-extern QueueHandle_t led_recieve_q;
 
 /**
  * Made with Marlin Bitmap Converter

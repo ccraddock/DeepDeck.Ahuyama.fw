@@ -36,8 +36,6 @@
 
 #include "u8g2_esp32_hal.h"
 #include "keyboard_config.h"
-#include "battery_monitor.h"
-#include "nvs_keymaps.h"
 #ifdef TFT_ENABLE
 #include "tft_u8g2.h"
 #endif
@@ -45,334 +43,30 @@
 static const char *TAG = "	OLED";
 
 u8g2_t u8g2; // a structure which will contain all the data for one display
-uint8_t prev_led = 0;
 
 QueueHandle_t layer_recieve_q;
-QueueHandle_t led_recieve_q;
-
-uint32_t battery_percent = 0;
-uint32_t prev_battery_percent = 0;
-
-uint8_t curr_layout = 0;
-uint8_t current_led = 0;
-
-int BATT_FLAG = 0;
-int DROP_H = 0;
-
-int offset_x_batt = 0;
-int offset_y_batt = 0;
 
 #ifdef WIFI_ENABLE
-char current_ip[16] = "...";
+static char current_ip[16] = "...";
 #else
-char current_ip[16] = "";
+static char current_ip[16] = "";
 #endif
-static volatile bool wifi_status_dirty = false;
-
-#define BT_ICON 0x5e
-#define BATT_ICON 0x5b
-#define LOCK_ICON 0xca
 
 /* The artwork is drawn for a 128x64 screen. These centre it on a larger one. */
 #define ART_X ((u8g2_GetDisplayWidth(&u8g2) - 128) / 2)
 #define ART_Y ((u8g2_GetDisplayHeight(&u8g2) - 64) / 2)
 
-/* Where things go on the screen. The TFT has room to spread out and use larger
- * type; the y values are text baselines. */
-#ifdef TFT_ENABLE
-#define SMALL_FONT u8g2_font_6x10_tf
-#define HEADER_Y 8
-#define IP_Y 8
-#define LOCKS_Y 54
-#define LAYER_TOP 12
-#define LAYER_W 160
-#define LAYER_H 116
-#define LAYER_Y 38
-#define KEYS_Y 72
-#define KEYS_ROW_H 16
-#define KEYS_COL_W 40
-#define WAITING_Y 60
-#define WAITING_ROW_H 16
-#else
-#define SMALL_FONT u8g2_font_5x7_tf
-#define HEADER_Y 6
-#define IP_Y 8
-#define LOCKS_Y 31
-#define LAYER_TOP 13
-#define LAYER_W 128
-#define LAYER_H 51
-#define LAYER_Y 33
-#define KEYS_Y 42
-#define KEYS_ROW_H 7
-#define KEYS_COL_W 32
-#define WAITING_Y 26
-#define WAITING_ROW_H 14
-#endif
-
-// Erasing area from oled
-void erase_area(uint8_t x, uint8_t y, uint8_t w, uint8_t h)
-{
-	u8g2_SetDrawColor(&u8g2, 0);
-	u8g2_DrawBox(&u8g2, x, y, w, h);
-	u8g2_SetDrawColor(&u8g2, 1);
-}
-
-// Draw the name of the current layer and the labels of its keys
-static void draw_layer(void)
-{
-	const dd_layer *layer = &key_layouts[curr_layout];
-
-	erase_area(0, LAYER_TOP, LAYER_W, LAYER_H);
-
-#ifdef TFT_ENABLE
-	// Largest size the name fits in: 20, 15 or 10 pixels per character. Not
-	// measured with u8g2_GetStrWidth(), which wraps round at 256 pixels.
-	const size_t length = strlen(layer->name);
-	u8g2_SetFont(&u8g2, length <= LAYER_W / 20	 ? u8g2_font_courB24_tf
-						: length <= LAYER_W / 15 ? u8g2_font_courB18_tf
-												 : u8g2_font_courB12_tf);
-#else
-	u8g2_SetFont(&u8g2, u8g2_font_courB18_tf);
-#endif
-	u8g2_DrawStr(&u8g2, 0, LAYER_Y, layer->name);
-
-	u8g2_SetFont(&u8g2, SMALL_FONT);
-	for (int i = 0; i < MATRIX_COLS; i++)
-	{
-		for (int j = 0; j < MATRIX_ROWS; j++)
-		{
-			u8g2_DrawStr(&u8g2, j * KEYS_COL_W, KEYS_Y + i * KEYS_ROW_H, layer->key_map_names[i][j]);
-		}
-	}
-}
-
-// Function for updating the OLED
-void update_oled(void)
-{
-#ifdef BATT_STAT
-	battery_percent = get_battery_level();
-#endif
-
-	if (xQueueReceive(layer_recieve_q, &curr_layout, (TickType_t)0))
-	{
-		draw_layer();
-		u8g2_SendBuffer(&u8g2);
-	}
-	if (xQueueReceive(led_recieve_q, &current_led, (TickType_t)0))
-	{
-		erase_area(0, LOCKS_Y - 7, 127, 8);
-		if (CHECK_BIT(current_led, 0) != 0)
-		{
-			u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-			u8g2_DrawStr(&u8g2, 0, LOCKS_Y, "NUM");
-			u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t);
-			u8g2_DrawGlyph(&u8g2, 16, LOCKS_Y + 1, LOCK_ICON);
-		}
-
-		if (CHECK_BIT(current_led, 1) != 0)
-		{
-			u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-			u8g2_DrawStr(&u8g2, 27, LOCKS_Y, "CAPS");
-			u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t);
-			u8g2_DrawGlyph(&u8g2, 48, LOCKS_Y + 1, LOCK_ICON);
-		}
-		if (CHECK_BIT(current_led, 2) != 0)
-		{
-			u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-			u8g2_DrawStr(&u8g2, 57, LOCKS_Y, "SCROLL");
-			u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t);
-			u8g2_DrawGlyph(&u8g2, 88, LOCKS_Y + 1, LOCK_ICON);
-		}
-		u8g2_SendBuffer(&u8g2);
-	}
-
-	if (battery_percent != prev_battery_percent)
-	{
-		u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-		char buf[5]; // "100" plus a NUL, with room to spare
-		snprintf(buf, sizeof(buf), "%lu", (unsigned long)battery_percent);
-		u8g2_DrawStr(&u8g2, 103 + offset_x_batt, 7 + offset_y_batt, "%");
-
-		/* Both values are unsigned, so the difference has to be taken
-		 * larger-minus-smaller. abs() on an unsigned expression does nothing,
-		 * and a falling percentage used to wrap to about four billion - which
-		 * always passed the test, while a one point rise never did. */
-		uint32_t battery_delta = (battery_percent > prev_battery_percent)
-									 ? (battery_percent - prev_battery_percent)
-									 : (prev_battery_percent - battery_percent);
-
-		if ((battery_percent < 100) && (battery_delta >= 2))
-		{
-			erase_area(85 + offset_x_batt, 0 + offset_y_batt, 15, 7);
-			u8g2_DrawStr(&u8g2, 90 + offset_x_batt, 7 + offset_y_batt, buf);
-			u8g2_SendBuffer(&u8g2);
-		}
-		/* A reading above 100 means charging. BATT_FLAG stops the redraw
-		 * repeating; it was an assignment rather than a comparison, so this
-		 * whole branch was unreachable and the flag below was dead code. */
-		if ((battery_percent > 100) && (BATT_FLAG == 0))
-		{
-			erase_area(85 + offset_x_batt, 0 + offset_y_batt, 15, 7);
-			u8g2_DrawStr(&u8g2, 85 + offset_x_batt, 7 + offset_y_batt, "100");
-			BATT_FLAG = 1;
-			u8g2_SendBuffer(&u8g2);
-		}
-		if (battery_percent == 100)
-		{
-			erase_area(85 + offset_x_batt, 0 + offset_y_batt, 15, 7);
-			u8g2_DrawStr(&u8g2, 85 + offset_x_batt, 7 + offset_y_batt, "100");
-			u8g2_SendBuffer(&u8g2);
-		}
-		if (battery_percent <= 100)
-		{
-			// Left charging: allow the indicator to be drawn again next time.
-			BATT_FLAG = 0;
-		}
-
-		prev_battery_percent = battery_percent;
-	}
-}
-
-// oled on connection
-void ble_connected_oled(void)
-{
-
-	u8g2_ClearBuffer(&u8g2);
-	u8g2_SetFont(&u8g2, SMALL_FONT);
-	u8g2_DrawStr(&u8g2, 0, HEADER_Y, GATTS_TAG);
-
-	// u8g2_DrawStr(&u8g2, 0, 14, layer_names_arr[current_layout]);
-	// u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t);
-	// u8g2_DrawGlyph(&u8g2, 110 + offset_x_batt, 8 + offset_y_batt, BATT_ICON);
-	// u8g2_DrawGlyph(&u8g2, 120 + offset_x_batt, 8 + offset_y_batt, BT_ICON);
-
-	//Print Wifi status
-#ifdef TFT_ENABLE
-	u8g2_DrawStr(&u8g2, LAYER_W - u8g2_GetStrWidth(&u8g2, current_ip), IP_Y, current_ip);
-#else
-	u8g2_DrawStr(&u8g2, 40 + offset_x_batt, IP_Y + offset_y_batt, current_ip);
-#endif
-
-	draw_layer();
-
-	//	if(CHECK_BIT(curr_led,0)!=0){
-	//		u8g2_SetFont(&u8g2, u8g2_font_5x7_tf );
-	//		u8g2_DrawStr(&u8g2, 0,31,"NUM");
-	//		u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t );
-	//		u8g2_DrawGlyph(&u8g2, 16,32,LOCK_ICON);
-	//	}
-	//
-	//	if(CHECK_BIT(curr_led,1)!=0){
-	//		u8g2_SetFont(&u8g2, u8g2_font_5x7_tf );
-	//		u8g2_DrawStr(&u8g2, 27,31,"CAPS");
-	//		u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t );
-	//		u8g2_DrawGlyph(&u8g2,48,32,LOCK_ICON);
-	//	}
-	//	if(CHECK_BIT(curr_led,2)!=0){
-	//		u8g2_SetFont(&u8g2, u8g2_font_5x7_tf );
-	//		u8g2_DrawStr(&u8g2, 57,31,"SCROLL");
-	//		u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t );
-	//		u8g2_DrawGlyph(&u8g2,88,32,LOCK_ICON);
-	//	}
-#if defined(BATT_STAT) || !defined(TFT_ENABLE)
-	u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-	char buf[sizeof(uint32_t)];
-	snprintf(buf, sizeof(uint32_t), "%lu", (unsigned long)battery_percent);
-	u8g2_DrawStr(&u8g2, +offset_x_batt, +offset_y_batt, "%");
-	if (battery_percent < 100)
-	{
-		u8g2_DrawStr(&u8g2, +offset_x_batt, 7 + offset_y_batt, buf);
-	}
-	else
-	{
-		u8g2_DrawStr(&u8g2, 85 + offset_x_batt, 7 + offset_y_batt, "100");
-	}
-#endif
-	u8g2_SendBuffer(&u8g2);
-}
-
-/* Called from the wifi event task, not from oled_task. u8g2 keeps shared
- * drawing state (font, position, buffer) and is not thread safe, so this only
- * records the address and flags it - which is why the SendBuffer that used to
- * be here had to be commented out to stop the system crashing. oled_task
- * notices the flag and redraws from its own context. */
+/* Called from the wifi event task. u8g2 is not thread safe, so this only records
+ * the address, and oled_task draws it. */
 void wifi_connected_oled(char *ip_char)
 {
 	strncpy(current_ip, ip_char, sizeof(current_ip) - 1);
 	current_ip[sizeof(current_ip) - 1] = '\0';
-	wifi_status_dirty = true;
 }
 
-bool oled_wifi_status_changed(void)
+const char *oled_wifi_status(void)
 {
-	if (wifi_status_dirty == false)
-	{
-		return false;
-	}
-	wifi_status_dirty = false;
-	return true;
-}
-
-// Waiting for connecting animation
-void waiting_oled(void)
-{
-	char waiting[] = "Waiting for ";
-	char conn[] = "connection";
-
-#ifdef BATT_STAT
-	battery_percent = get_battery_level();
-#endif
-
-	u8g2_ClearBuffer(&u8g2);
-	// u8g2_SetFont(&u8g2, u8g2_font_open_iconic_all_1x_t);
-	// u8g2_DrawGlyph(&u8g2, 110 + offset_x_batt, 8 + offset_y_batt, BATT_ICON);
-	// u8g2_DrawGlyph(&u8g2, 120 + offset_x_batt, 8 + offset_y_batt, BT_ICON);
-	u8g2_SetFont(&u8g2, SMALL_FONT);
-	u8g2_DrawStr(&u8g2, 0, HEADER_Y, GATTS_TAG);
-
-	// char buf[sizeof(uint32_t)];
-	// snprintf(buf, sizeof(uint32_t), "%d", battery_percent);
-	// u8g2_DrawStr(&u8g2, 103 + offset_x_batt, 7 + offset_y_batt, "%");
-	// if ((battery_percent < 100) && (battery_percent - prev_battery_percent >= 2))
-	// {
-	// 	u8g2_DrawStr(&u8g2, 90 + offset_x_batt, 7 + offset_y_batt, buf);
-	// }
-	// if (battery_percent < 100)
-	// {
-	// 	u8g2_DrawStr(&u8g2, 90 + offset_x_batt, 7 + offset_y_batt, buf);
-	// }
-	// else
-	// {
-	// 	u8g2_DrawStr(&u8g2, 85 + offset_x_batt, 7 + offset_y_batt, "100");
-	// }
-
-	u8g2_DrawStr(&u8g2, 0, WAITING_Y, waiting);
-	u8g2_DrawStr(&u8g2, 0, WAITING_Y + WAITING_ROW_H, conn);
-	u8g2_SendBuffer(&u8g2);
-
-	// for (int i = 0; i < 3; i++)
-	// {
-	// 	u8g2_DrawStr(&u8g2, 0, 26, waiting);
-	// 	u8g2_DrawStr(&u8g2, 0, 40, conn);
-	// 	u8g2_SendBuffer(&u8g2);
-	// 	vTaskDelay(100 / portTICK_PERIOD_MS);
-	// 	strcat(conn, ".");
-	// }
-}
-
-// shut down OLED
-void deinit_oled(void)
-{
-
-	u8g2_ClearBuffer(&u8g2);
-	u8g2_SetFont(&u8g2, u8g2_font_5x7_tf);
-	u8g2_DrawStr(&u8g2, 0, 6, GATTS_TAG);
-	u8g2_DrawStr(&u8g2, 0, 26, "Going to sleep!");
-	u8g2_SendBuffer(&u8g2);
-	vTaskDelay(1000 / portTICK_PERIOD_MS);
-	u8g2_ClearDisplay(&u8g2);
-	u8g2_SetPowerSave(&u8g2, 1);
-	i2c_driver_delete(I2C_NUM_0);
+	return current_ip;
 }
 
 // initialize oled
@@ -380,7 +74,6 @@ void init_oled(const u8g2_cb_t *rotation)
 {
 
 	layer_recieve_q = xQueueCreate(32, sizeof(uint8_t));
-	led_recieve_q = xQueueCreate(32, sizeof(uint8_t));
 	ESP_LOGI(TAG, "Setting up oled");
 
 #ifdef TFT_ENABLE
@@ -390,13 +83,6 @@ void init_oled(const u8g2_cb_t *rotation)
 	u8g2_esp32_hal.sda = OLED_SDA_PIN;
 	u8g2_esp32_hal.scl = OLED_SCL_PIN;
 	u8g2_esp32_hal_init(u8g2_esp32_hal);
-
-	if ((rotation == DEG90) || rotation == DEG270)
-	{
-
-		offset_x_batt = -85;
-		offset_y_batt = 120;
-	}
 
 	u8g2_Setup_ssd1306_i2c_128x64_noname_f(&u8g2, rotation,
 										   u8g2_esp32_i2c_byte_cb, u8g2_esp32_gpio_and_delay_cb); // init u8g2 structure
@@ -708,21 +394,4 @@ void berlinDance(void)
 
 		vTaskDelay(pdMS_TO_TICKS(150));
 	}
-}
-
-void splashScreen(void)
-{
-	// berlinDance();
-
-	u8g2_ClearDisplay(&u8g2); 	//Clear display
-	u8g2_ClearBuffer(&u8g2);	//Clear buffer to send information
-	u8g2_DrawBitmap(&u8g2, ART_X, ART_Y + 16, 16, 32, bitmap_deepdeck); // Draw the logo into the buffer
-	u8g2_SendBuffer(&u8g2);		//Send the bufferinto the screen.
-
-	vTaskDelay(pdMS_TO_TICKS(1000));
-
-	u8g2_ClearDisplay(&u8g2); 	//Clear display
-	u8g2_ClearBuffer(&u8g2);	//Clear buffer to send information
-	u8g2_DrawBitmap(&u8g2, ART_X, ART_Y + 16, 16, 32, bitmap_ahuyama); // Draw the logo into the buffer
-	u8g2_SendBuffer(&u8g2);		//Send the bufferinto the screen.
 }

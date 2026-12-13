@@ -50,6 +50,19 @@ which Homebrew removed. It prepends `~/.local/idf-shim`, which holds a symlink
 `export.sh` fails outright. IDF switches to its own venv immediately after, so
 nothing else is affected.
 
+There are **two boards**, and the same source builds for both. The default is
+the one with the 160x128 SPI TFT. The original one, with the I2C OLED and the
+gesture sensor, needs its own build directory because the option is cached there:
+
+```bash
+idf.py -B build-oled -DDEEPDECK_OLED=1 build flash
+```
+
+`DEEPDECK_OLED` leaves out `TFT_ENABLE` and turns on `GESTURE_ENABLE`, see
+`keyboard_config.h`. The two use the same pins, so a board cannot have both.
+Check which one is on the cable before flashing. Coming from the stock firmware, erase
+the flash first: its partitions are laid out differently.
+
 Serial notes: 460800 baud produced `Invalid head of packet` errors on this
 hardware; **230400 works reliably**. The board is a CP2102N and auto-reset
 works, so no button holding is needed.
@@ -107,6 +120,8 @@ Dockerfile / build.sh    container build, IDF v5.1
 | `server.c/.h` | ~48KB HTTP server: REST API + SPIFFS static file serving |
 | `wifi_handles.c/.h` | Wi-Fi task, AP/STA mode, ties `wifi_manager` to the OLED/server |
 | `gesture_handles.c/.h` | APDS-9960 gesture → key action |
+| `screens.h` | The screens outside the menu and agent mode. `screens_tft.c` or `screens_oled.c` draws them |
+| `agent_mode.c/.h` | Coding agents on the keys, agent control, mouse wiggle. Draws for both screens |
 | `spiffs.c/.h` | Mount the `www_0` partition |
 
 ### `components/`
@@ -114,8 +129,8 @@ Dockerfile / build.sh    container build, IDF v5.1
 | Component | Notes |
 |---|---|
 | `ble` | `hal_ble.*` — BLE HID (keyboard, mouse, media, battery). Owns `keyboard_q`, `mouse_q`, `joystick_q`, `battery_q`, `BLE_EN` |
-| `oled` | Full vendored **u8g2** + `oled_tasks.c` (splash, waiting, connected, `update_oled`, `berlinDance`). Also owns the shared-I2C lock in `u8g2_esp32_hal.c` |
-| `menu` | On-device OLED menu driven by the encoders. `deepdeck_status_t` (`S_NORMAL` / `S_SETTINGS` / `S_SCREENSAVER`) and `menu_t` live in `menu.h` |
+| `oled` | Full vendored **u8g2** + `oled_ui.c` (text, paragraphs, `ui_render()`) + `oled_tasks.c` (setup, artwork, `berlinDance`). Also owns the shared-I2C lock in `u8g2_esp32_hal.c` |
+| `menu` | On-device menu driven by the encoders, `menu_ui.c`. The same menu on both screens, only the `draw_*` functions differ. `deepdeck_status_t` (`S_NORMAL` / `S_SETTINGS` / `S_SCREENSAVER`) and `menu_t` live in `menu.h` |
 | `rgb_led` | WS2812 key LEDs + notification LED, effect modes, `keyled_q` |
 | `rotary_encoder` | PCNT-based EC11 driver; `encoder_state()` returns CW / CCW / press / double / long-press |
 | `nvsfuncs` | Persistence of layers (`dd_layer`) and macros (`dd_macros`) to NVS |
@@ -148,13 +163,18 @@ safe**. Only `oled_task` may draw. Two separate bugs came from ignoring this:
 
 - `wifi_connected_oled()` used to draw from the wifi event task. The original
   author hit the resulting crash and commented out the `SendBuffer`, leaving a
-  function that could not work. It now only records the address and raises a
-  flag; `oled_task` picks it up via `oled_wifi_status_changed()` and redraws.
+  function that could not work. It now only records the address, and
+  `screen_layer()` shows it.
 - The screensaver blanks and restores the panel only from `oled_task`.
 
 If you need the display to reflect something, set a flag and let `oled_task`
-draw it. Note also that `update_oled()` erases rows 13–64 on every pass, so only
-the top band survives between frames.
+draw it. A screen is one function that draws everything, given to `ui_render()`,
+which only sends what changed. The TFT and the OLED each have a `ui.h` or
+`oled_ui.h` with the same `ui_*` names, so a screen can be drawn every 100 ms.
+
+While the agents are showing, the OLED blanks after the screensaver time without
+leaving `S_AGENTS`, unless an agent needs the user (`agents_blanked`). Gestures
+are thrown away there and in the menu, so that reaching for a key types nothing.
 
 ### LED modes, colour and brightness
 

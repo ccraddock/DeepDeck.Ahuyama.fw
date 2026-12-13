@@ -1,10 +1,10 @@
 /**
  * @file screens_tft.c
- * @brief See screens_tft.h
+ * @brief The screens in screens.h, for the TFT
  */
 #include "keyboard_config.h"
 #ifdef TFT_ENABLE
-#include "screens_tft.h"
+#include "screens.h"
 #include <string.h>
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"

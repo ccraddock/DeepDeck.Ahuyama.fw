@@ -9,6 +9,12 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 add_compile_options(-Wno-error=missing-braces)
 add_compile_options(-Wno-unused-variable)
 
+# The original board, see main/keyboard_config.h
+option(DEEPDECK_OLED "OLED and gesture sensor instead of the TFT" OFF)
+if(DEEPDECK_OLED)
+    add_compile_definitions(DEEPDECK_OLED)
+endif()
+
 project(DeepDeck)
 
 message(STATUS "Building: root")

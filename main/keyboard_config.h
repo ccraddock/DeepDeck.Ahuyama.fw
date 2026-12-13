@@ -18,9 +18,7 @@
 /* Upstream main is the 0.5.7 line - the v0.6.x tags live on upstream's develop
  * branch and are NOT contained here, so a number above 0.6.1 would claim work
  * this build does not have. Build metadata after the base version says what
- * this actually is: upstream 0.5.7 plus this fork's changes.
- * NOTE: this string is concatenated into the OLED menu title, which is size
- * limited - see the _Static_assert in components/menu/src/menu.c. */
+ * this actually is: upstream 0.5.7 plus this fork's changes. */
 #define FIRMWARE_VERSION "0.5.7+fork.1"
 #define MODULE_ID "ESP32"
 #define GATTS_TAG "Ahuyama" // The device's name
@@ -81,8 +79,13 @@
 
 #define RGB_LEDS
 
-// Gesture sensor. Comment to disable
-// #define GESTURE_ENABLE
+// The two boards. With the TFT is the default, the original one with the OLED
+// and the gesture sensor is built with: idf.py -B build-oled -DDEEPDECK_OLED=1 build
+#ifdef DEEPDECK_OLED
+#define GESTURE_ENABLE // Gesture sensor. Comment to disable
+#else
+#define TFT_ENABLE // SPI TFT. It uses the gesture sensor's pins, so not both
+#endif
 
 // Wifi and the web interface, which is all the wifi is used for. Uncomment to
 // enable. Without it, layers and macros can only be changed in keymap.c, see
@@ -103,10 +106,6 @@
 #define OLED_SDA_PIN GPIO_NUM_21
 #define OLED_SCL_PIN GPIO_NUM_22
 
-// The screen is an SPI TFT instead of the I2C OLED. Needs OLED_ENABLE too, which
-// turns on the screens themselves. The TFT uses the gesture sensor's pins, so
-// GESTURE_ENABLE has to stay off.
-#define TFT_ENABLE
 // Show the personal splash screen at startup instead of the DeepDeck logos.
 //#define TFT_CUSTOM_SPLASH
 

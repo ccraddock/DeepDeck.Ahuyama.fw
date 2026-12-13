@@ -79,7 +79,7 @@
 #include "wifi_handles.h"
 #include "server.h"
 #include "agent_mode.h"
-#include "screens_tft.h"
+#include "screens.h"
 #include "spiffs.h"
 #include "u8g2_esp32_hal.h"
 
@@ -192,11 +192,7 @@ void app_main()
 #if defined(TFT_ENABLE) && defined(TFT_CUSTOM_SPLASH)
 	tftSplashScreen();
 #else
-#ifdef TFT_ENABLE
 	screen_splash();
-#else
-	splashScreen();
-#endif
 #endif
 	vTaskDelay(pdMS_TO_TICKS(1000));
 

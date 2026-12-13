@@ -34,9 +34,11 @@
 
 #include "gesture_handles.h"
 #include "agent_mode.h"
+#include "screens.h"
 #ifdef TFT_ENABLE
-#include "screens_tft.h"
 #include "ui.h"
+#else
+#include "oled_ui.h"
 #endif
 
 static const char *TAG = "KeyReport";
@@ -78,6 +80,11 @@ uint16_t screensaver_timeout_sec = 0;
 /** @brief Set by every input handler to tell the screensaver task "not idle". */
 static volatile bool screensaver_activity = true;
 
+/* The agents blank the OLED too, because a still picture wears it out. The
+ * status stays S_AGENTS, so the keys and lights keep working, and an agent that
+ * needs the user brings it back. */
+static volatile bool agents_blanked = false;
+
 void screensaver_notify_activity(void)
 {
 	screensaver_activity = true;
@@ -85,13 +92,14 @@ void screensaver_notify_activity(void)
 
 bool screensaver_is_blanked(void)
 {
-	return deepdeck_status == S_SCREENSAVER;
+	return deepdeck_status == S_SCREENSAVER || agents_blanked;
 }
 
 bool screensaver_wake(void)
 {
 	agent_mode_user_input(); // every key and knob handler ends up here
 	screensaver_notify_activity();
+	agents_blanked = false;
 
 	if (deepdeck_status == S_SCREENSAVER)
 	{
@@ -120,7 +128,6 @@ uint16_t screensaver_get_timeout_sec(void)
 	return screensaver_timeout_sec;
 }
 
-#ifdef TFT_ENABLE
 void oled_task(void *pvParameters)
 {
 	typedef enum
@@ -150,6 +157,7 @@ void oled_task(void *pvParameters)
 
 		const screen_t screen = agent_control_active()	   ? CONTROL
 								: status == S_SCREENSAVER  ? BLANK
+								: agents_blanked		   ? BLANK
 								: status == S_AGENTS	   ? AGENTS
 								: halBLEIsConnected() == 0 ? WAITING
 														   : LAYER;
@@ -186,100 +194,8 @@ void oled_task(void *pvParameters)
 		xQueueReceive(layer_recieve_q, &layer, pdMS_TO_TICKS(100));
 	}
 }
-#else
-void oled_task(void *pvParameters)
-{
-	deepdeck_status = S_NORMAL; // sSet the status of the screen.
-	ble_connected_oled();
-	bool CON_LOG_FLAG = false; // Just because I don't want it to keep logging the same thing a billion times
-	bool oled_powered_down = false;
-	bool agents_shown = false;
 
-	while (1)
-	{
-		// The panel has to be awake before anything is drawn, whichever state
-		// we are moving into - the menu and the "waiting for connection" screen
-		// are just as invisible on a powered down OLED as the normal view.
-		// Only the S_SCREENSAVER case below powers it back down.
-		if (oled_powered_down && deepdeck_status != S_SCREENSAVER)
-		{
-			u8g2_SetPowerSave(&u8g2, 0);
-			u8g2_SendBuffer(&u8g2); // the TFT is blanked by clearing it
-			oled_powered_down = false;
-		}
-
-		switch (deepdeck_status)
-		{
-		case S_NORMAL: // Normal mode, showing the keys
-			if (halBLEIsConnected() == 0)
-			{
-				if (CON_LOG_FLAG == false)
-				{
-					ESP_LOGI(TAG, "Not connected, waiting for connection ");
-				}
-				waiting_oled();
-				DEEP_SLEEP = false;
-				CON_LOG_FLAG = true;
-			}
-			else
-			{
-				/* The wifi address usually arrives seconds after the BLE
-				 * connection, long after the banner was last drawn, so a
-				 * redraw has to be triggered when it changes or the screen
-				 * keeps showing the placeholder. */
-				if (CON_LOG_FLAG == true || agents_shown || oled_wifi_status_changed())
-				{
-					agents_shown = false;
-					ble_connected_oled();
-				}
-				update_oled();
-				CON_LOG_FLAG = false;
-			}
-			break;
-		case S_SETTINGS: // Settings mode, showing the internal menu
-#ifdef GESTURE_ENABLE
-			disable_interrup_pin();
-#endif
-			menu_init();
-
-			vTaskDelay(pdMS_TO_TICKS(200));
-
-			menu_screen();
-			if (agent_mode_on())
-			{
-				agent_mode_draw(true);
-				deepdeck_status = S_AGENTS;
-			}
-			else
-			{
-				ble_connected_oled();
-				deepdeck_status = S_NORMAL;
-			}
-			// release gesture sensor again
-			// apds9960_free();
-#ifdef GESTURE_ENABLE
-			config_interrup_pin();
-#endif
-			break;
-		case S_AGENTS: // Every key is a coding agent
-			agent_mode_draw(!agents_shown);
-			agents_shown = true;
-			break;
-		case S_SCREENSAVER:
-			// Power the panel down once, not on every pass of the loop - each
-			// call is an I2C transaction on the bus shared with the gesture sensor.
-			if (oled_powered_down == false)
-			{
-				u8g2_SetPowerSave(&u8g2, 1);
-				oled_powered_down = true;
-			}
-			break;
-		}
-		vTaskDelay(pdMS_TO_TICKS(100));
-	}
-}
-#endif
-
+extern uint8_t gesture_disable_g;
 void gesture_task(void *pvParameters)
 {
 
@@ -297,10 +213,17 @@ void gesture_task(void *pvParameters)
 			}
 
 			// ESP_LOGW("Gesture", "xSemaphore Take");
-			do
+			vTaskDelay(pdMS_TO_TICKS(10));
+			if (deepdeck_status == S_SETTINGS || deepdeck_status == S_AGENTS)
 			{
-				vTaskDelay(pdMS_TO_TICKS(10));
-			} while (deepdeck_status == S_SETTINGS);
+				// A hand reaching for a knob or a key looks like a gesture too,
+				// and here it must not type anything. This throws it away.
+				gesture_disable_g = 1;
+				if (screensaver_is_blanked())
+				{
+					screensaver_wake();
+				}
+			}
 			read_gesture();
 		}
 		else
@@ -444,7 +367,6 @@ void rgb_leds_task(void *pvParameters)
 		key_led_modes();
 	}
 }
-extern uint8_t gesture_disable_g;
 void encoder_report(void *pvParameters)
 {
 	uint8_t encoder1_status = 0;
@@ -568,7 +490,6 @@ void deep_sleep(void *pvParameters)
 
 	uint64_t initial_time = esp_timer_get_time(); // notice that timer returns time passed in microseconds!
 	uint64_t current_time_passed = 0;
-	uint8_t force_sleep = false;
 	while (1)
 	{
 		current_time_passed = (esp_timer_get_time() - initial_time);
@@ -579,28 +500,18 @@ void deep_sleep(void *pvParameters)
 			initial_time = esp_timer_get_time();
 			DEEP_SLEEP = true;
 		}
-		if (menu_get_goto_sleep())
-		{
-			force_sleep = true;
-			DEEP_SLEEP = true;
-		}
 
-		if ((((double)current_time_passed / USEC_TO_SEC) >= (double)(SEC_TO_MIN * SLEEP_MINS)) || force_sleep)
+		if ((((double)current_time_passed / USEC_TO_SEC) >= (double)(SEC_TO_MIN * SLEEP_MINS)))
 		{
 			if (DEEP_SLEEP == true)
 			{
-				force_sleep = false;
 				ESP_LOGE(SYSTEM_REPORT_TAG, "going to sleep!");
 #ifdef OLED_ENABLE
 				vTaskDelay(20 / portTICK_PERIOD_MS);
 				vTaskSuspend(xOledTask);
-#ifdef TFT_ENABLE
 				screen_sleep();
 				vTaskDelay(pdMS_TO_TICKS(1000));
 				screen_blank();
-#else
-				deinit_oled();
-#endif
 #endif
 				// wake up esp32 using rtc gpio
 				rtc_matrix_setup();
@@ -661,6 +572,11 @@ void screensaver(void *pvParameters)
 				deepdeck_status = S_SCREENSAVER;
 			}
 		}
+#ifndef TFT_ENABLE
+		agents_blanked = screensaver_timeout_sec > 0 && deepdeck_status == S_AGENTS && !agent_mode_needs_user() &&
+						 !screensaver_activity &&
+						 esp_timer_get_time() - last_activity >= (uint64_t)screensaver_timeout_sec * USEC_TO_SEC;
+#endif
 
 		vTaskDelay(pdMS_TO_TICKS(100));
 	}

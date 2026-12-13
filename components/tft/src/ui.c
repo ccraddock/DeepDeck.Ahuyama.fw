@@ -4,6 +4,8 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include "keyboard_config.h"
+#ifdef TFT_ENABLE // the OLED has its own, with the same names
 #include "ui.h"
 #include <math.h>
 #include <string.h>
@@ -424,3 +426,4 @@ void ui_header(const char *title, const char *right)
 		ui_line(sign[i][0], sign[i][1], sign[i + 1][0], sign[i + 1][1], 1.2f, UI_BLUE);
 	}
 }
+#endif

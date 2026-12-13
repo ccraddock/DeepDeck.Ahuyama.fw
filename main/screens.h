@@ -1,9 +1,9 @@
 /**
- * @file screens_tft.h
- * @brief The colour screens outside the menu and agent mode
+ * @file screens.h
+ * @brief The screens outside the menu and agent mode, for either display
  */
-#ifndef SCREENS_TFT_H_
-#define SCREENS_TFT_H_
+#ifndef SCREENS_H_
+#define SCREENS_H_
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -20,7 +20,7 @@ void screen_waiting(void);
 /** Shown just before deep sleep */
 void screen_sleep(void);
 
-/** Nothing at all. The backlight cannot be switched off. */
+/** Nothing at all. The OLED is switched off, the backlight of the TFT cannot be. */
 void screen_blank(void);
 
 #endif

@@ -1,15 +1,15 @@
 /**
- * @file menu_tft.c
- * @brief The settings menu for the colour screen
+ * @file menu_ui.c
+ * @brief The settings menu
  *
  * The left knob moves and picks. Holding it, or pressing the right one, goes
- * back. The plain menu in menu.c is still used on the OLED.
+ * back. Only the drawing is different for the two screens.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "keyboard_config.h"
-#ifdef TFT_ENABLE
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -21,9 +21,13 @@
 #include "menu.h"
 #include "nvs_funcs.h"
 #include "nvs_keymaps.h"
+#include "wifi_link.h"
+#ifdef TFT_ENABLE
 #include "tft_demo.h"
 #include "ui.h"
-#include "wifi_link.h"
+#else
+#include "oled_ui.h"
+#endif
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define ROWS 4 // of a list on the screen
@@ -33,7 +37,7 @@ static QueueHandle_t events;
 
 // ------------------ Knobs ---------------------------------------------------
 
-void menu_tft_event(menu_event_t event)
+void menu_event(menu_event_t event)
 {
 	if (events != NULL)
 	{
@@ -82,68 +86,6 @@ typedef enum
 	TILE_NUM
 } tile_t;
 
-static void draw_icon(tile_t tile, float x, float y, uint32_t c)
-{
-	switch (tile)
-	{
-	case TILE_AGENTS: // a robot
-		ui_frame(x - 9, y - 5, 18, 14, 4, 2, c);
-		ui_dot(x - 3.5f, y + 2, 1.7f, c);
-		ui_dot(x + 3.5f, y + 2, 1.7f, c);
-		ui_line(x, y - 9, x, y - 5, 2, c);
-		ui_dot(x, y - 10, 1.8f, c);
-		break;
-	case TILE_LAYERS:
-		ui_line(x - 10, y - 4, x, y - 9, 1.8f, c);
-		ui_line(x, y - 9, x + 10, y - 4, 1.8f, c);
-		for (int i = 0; i < 3; i++)
-		{
-			ui_line(x - 10, y - 4 + i * 5, x, y + 1 + i * 5, 1.8f, c);
-			ui_line(x, y + 1 + i * 5, x + 10, y - 4 + i * 5, 1.8f, c);
-		}
-		break;
-	case TILE_LIGHTS: // a bulb
-		ui_ring(x, y - 3, 7, 2, c);
-		ui_line(x - 3, y + 6, x + 3, y + 6, 2, c);
-		ui_line(x - 1.5f, y + 9, x + 1.5f, y + 9, 2, c);
-		break;
-	default: // sliders
-	{
-		static const int8_t knob[] = {4, -4, 2};
-		for (int i = 0; i < 3; i++)
-		{
-			const float row = y - 7 + i * 7;
-			ui_line(x - 9, row, x + 9, row, 1.6f, c);
-			ui_dot(x + knob[i], row, 2.8f, c);
-		}
-	}
-	}
-}
-
-static void draw_home(const void *context)
-{
-	static const char *const names[TILE_NUM] = {"Agents", "Layers", "Lights", "Settings"};
-	static const uint32_t colors[TILE_NUM] = {UI_ACCENT, 0x6EC8FF, 0xBE8CFF, 0x78E1AA};
-	const int selected = *(const int *)context;
-
-	ui_fill(UI_BG);
-	ui_header("DeepDeck", agent_mode_on() ? "Agents" : key_layouts[current_layout].name);
-	for (int i = 0; i < TILE_NUM; i++)
-	{
-		const int x = 6 + i % 2 * 76, y = 19 + i / 2 * 49;
-		const bool on = i == selected;
-
-		ui_box(x, y, 72, 46, 8, on ? UI_ACCENT_BG : UI_CARD);
-		if (on)
-		{
-			ui_frame(x, y, 72, 46, 8, 1.6f, UI_ACCENT);
-		}
-		draw_icon(i, x + 36, y + 18, on ? UI_ACCENT : colors[i]);
-		ui_text(x + 36, y + 37, names[i], on ? &ui_font_bold : &ui_font_normal, on ? UI_TEXT : 0xC8CEDA, UI_CENTER, 0);
-	}
-	ui_text(80, 122, "Press to open, hold to close", &ui_font_small, UI_DIM, UI_CENTER, 0);
-}
-
 // ------------------ Lists ---------------------------------------------------
 
 typedef enum
@@ -176,6 +118,7 @@ typedef struct
 	void (*update)(row_t *rows); // called twice a second, for values that change by themselves
 } list_t;
 
+#ifdef TFT_ENABLE
 static void draw_list(const void *context)
 {
 	const list_t *list = context;
@@ -255,6 +198,117 @@ static void draw_list(const void *context)
 	}
 }
 
+static void draw_icon(tile_t tile, float x, float y, uint32_t c)
+{
+	switch (tile)
+	{
+	case TILE_AGENTS: // a robot
+		ui_frame(x - 9, y - 5, 18, 14, 4, 2, c);
+		ui_dot(x - 3.5f, y + 2, 1.7f, c);
+		ui_dot(x + 3.5f, y + 2, 1.7f, c);
+		ui_line(x, y - 9, x, y - 5, 2, c);
+		ui_dot(x, y - 10, 1.8f, c);
+		break;
+	case TILE_LAYERS:
+		ui_line(x - 10, y - 4, x, y - 9, 1.8f, c);
+		ui_line(x, y - 9, x + 10, y - 4, 1.8f, c);
+		for (int i = 0; i < 3; i++)
+		{
+			ui_line(x - 10, y - 4 + i * 5, x, y + 1 + i * 5, 1.8f, c);
+			ui_line(x, y + 1 + i * 5, x + 10, y - 4 + i * 5, 1.8f, c);
+		}
+		break;
+	case TILE_LIGHTS: // a bulb
+		ui_ring(x, y - 3, 7, 2, c);
+		ui_line(x - 3, y + 6, x + 3, y + 6, 2, c);
+		ui_line(x - 1.5f, y + 9, x + 1.5f, y + 9, 2, c);
+		break;
+	default: // sliders
+	{
+		static const int8_t knob[] = {4, -4, 2};
+		for (int i = 0; i < 3; i++)
+		{
+			const float row = y - 7 + i * 7;
+			ui_line(x - 9, row, x + 9, row, 1.6f, c);
+			ui_dot(x + knob[i], row, 2.8f, c);
+		}
+	}
+	}
+}
+
+static void draw_home(const void *context)
+{
+	static const char *const names[TILE_NUM] = {"Agents", "Layers", "Lights", "Settings"};
+	static const uint32_t colors[TILE_NUM] = {UI_ACCENT, 0x6EC8FF, 0xBE8CFF, 0x78E1AA};
+	const int selected = *(const int *)context;
+
+	ui_fill(UI_BG);
+	ui_header("DeepDeck", agent_mode_on() ? "Agents" : key_layouts[current_layout].name);
+	for (int i = 0; i < TILE_NUM; i++)
+	{
+		const int x = 6 + i % 2 * 76, y = 19 + i / 2 * 49;
+		const bool on = i == selected;
+
+		ui_box(x, y, 72, 46, 8, on ? UI_ACCENT_BG : UI_CARD);
+		if (on)
+		{
+			ui_frame(x, y, 72, 46, 8, 1.6f, UI_ACCENT);
+		}
+		draw_icon(i, x + 36, y + 18, on ? UI_ACCENT : colors[i]);
+		ui_text(x + 36, y + 37, names[i], on ? &ui_font_bold : &ui_font_normal, on ? UI_TEXT : 0xC8CEDA, UI_CENTER, 0);
+	}
+	ui_text(80, 122, "Press to open, hold to close", &ui_font_small, UI_DIM, UI_CENTER, 0);
+}
+#else
+static void draw_list(const void *context)
+{
+	const list_t *list = context;
+
+	ui_header(list->title, list->right);
+	for (int i = list->first; i < list->count && i < list->first + ROWS; i++)
+	{
+		const row_t *row = &list->rows[i];
+		const int y = 12 + (i - list->first) * 13;
+		const int text_x = list->active >= 0 ? 10 : 3;
+		int room = 121 - text_x;
+
+		if (i == list->selected)
+		{
+			u8g2_DrawBox(&u8g2, 0, y, 124, 13);
+			ui_inverse(true);
+		}
+		if (i == list->active)
+		{
+			u8g2_DrawDisc(&u8g2, 5, y + 6, 2, U8G2_DRAW_ALL);
+		}
+		if (row->show == SHOW_TEXT) // there are no colours to show
+		{
+			ui_text(121, y + 10, row->value, OLED_SMALL, UI_RIGHT, 0);
+			room -= ui_text_width(row->value, OLED_SMALL) + 4;
+		}
+		ui_text(text_x, y + 10, row->name, OLED_NORMAL, UI_LEFT, room);
+		ui_inverse(false);
+	}
+	if (list->count > ROWS)
+	{
+		u8g2_DrawBox(&u8g2, 126, 12 + 52 * list->first / list->count, 2, 52 * ROWS / list->count);
+	}
+}
+
+static void draw_home(const void *context)
+{
+	row_t rows[TILE_NUM] = {{.name = "Agents"}, {.name = "Layers"}, {.name = "Lights"}, {.name = "Settings"}};
+	const list_t list = {.title = "DeepDeck",
+						 .right = agent_mode_on() ? "Agents" : key_layouts[current_layout].name,
+						 .rows = rows,
+						 .count = TILE_NUM,
+						 .selected = *(const int *)context,
+						 .active = -1};
+
+	draw_list(&list);
+}
+#endif
+
 // @return the row picked, or -1 to go back
 static int run_list(list_t *list)
 {
@@ -296,6 +350,7 @@ static void draw_brightness(const void *context)
 	char text[8];
 
 	snprintf(text, sizeof(text), "%d", percent);
+#ifdef TFT_ENABLE
 	ui_fill(UI_BG);
 	ui_header("Brightness", NULL);
 	ui_arc(80, 68, 41, 8, 135, 405, 0x262C3A);
@@ -303,6 +358,13 @@ static void draw_brightness(const void *context)
 	ui_text(80, 64, text, &ui_font_huge, UI_TEXT, UI_CENTER, 0);
 	ui_text(80, 87, "percent", &ui_font_normal, UI_DIM, UI_CENTER, 0);
 	ui_text(80, 120, "Turn to set, press to save", &ui_font_small, UI_DIM, UI_CENTER, 0);
+#else
+	ui_header("Brightness", "percent");
+	ui_text(64, 32, text, OLED_HUGE, UI_CENTER, 0);
+	u8g2_DrawFrame(&u8g2, 12, 39, 104, 9);
+	u8g2_DrawBox(&u8g2, 14, 41, percent, 5);
+	ui_text(64, 61, "Turn, press to save", OLED_SMALL, UI_CENTER, 0);
+#endif
 }
 
 static void run_brightness(void)
@@ -487,6 +549,7 @@ static int run_times(const char *title, const uint16_t *seconds, int count, int 
 	return picked < 0 ? -1 : seconds[picked];
 }
 
+#ifdef TFT_ENABLE
 typedef struct
 {
 	uint32_t count, average_us, slowest_us;
@@ -552,6 +615,7 @@ static void run_image_demo(void)
 		event = wait_event();
 	} while (event != MENU_SELECT && event != MENU_HOME);
 }
+#endif
 
 // ------------------ Wi-Fi ---------------------------------------------------
 
@@ -562,6 +626,7 @@ typedef struct
 	bool connected;
 } pair_view_t;
 
+#ifdef TFT_ENABLE
 static void draw_pairing(const void *context)
 {
 	const pair_view_t *view = context;
@@ -596,6 +661,28 @@ static void draw_pairing(const void *context)
 	ui_text(80, 88, view->state == PAIRING_DONE ? "Paired" : "Not paired", &ui_font_bold, UI_TEXT, UI_CENTER, 0);
 	ui_text(80, 119, "Press to go back", &ui_font_small, UI_DIM, UI_CENTER, 0);
 }
+#else
+static void draw_pairing(const void *context)
+{
+	const pair_view_t *view = context;
+	char line[16];
+
+	ui_header("Pair a computer", NULL);
+	if (view->state == PAIRING_WAITING)
+	{
+		ui_text(64, 19, view->connected ? "Run this and type the code:" : "Waiting for Wi-Fi...", OLED_TINY, UI_CENTER, 0);
+		ui_text(64, 29, "deepdeck-remote pair", OLED_NORMAL, UI_CENTER, 0);
+		u8g2_DrawFrame(&u8g2, 0, 31, 128, 25);
+		snprintf(line, sizeof(line), "%.15s", view->code); // three groups and then two
+		ui_text(64, 42, line, u8g2_font_7x13B_tf, UI_CENTER, 0);
+		ui_text(64, 53, view->code + 15, u8g2_font_7x13B_tf, UI_CENTER, 0);
+		ui_text(64, 63, "Works once, for 3 minutes", OLED_TINY, UI_CENTER, 0);
+		return;
+	}
+	ui_text(64, 36, view->state == PAIRING_DONE ? "Paired" : "Not paired", OLED_LARGE, UI_CENTER, 0);
+	ui_text(64, 61, "Press to go back", OLED_SMALL, UI_CENTER, 0);
+}
+#endif
 
 static void run_pairing(void)
 {
@@ -688,7 +775,11 @@ static bool run_settings(void)
 #ifdef SCREENSAVER_SECS
 		[SCREEN_OFF] = {.name = "Screen off", .show = SHOW_TEXT},
 #endif
+#ifdef TFT_ENABLE
 		[DEMO] = {.name = "Image demo"},
+#else
+		[DEMO] = {.name = "DancingBerlin"},
+#endif
 	};
 	list_t list = {.title = "Settings", .right = FIRMWARE_VERSION, .rows = rows, .count = ROW_NUM, .active = -1};
 
@@ -728,7 +819,11 @@ static bool run_settings(void)
 			break;
 #endif
 		case DEMO:
+#ifdef TFT_ENABLE
 			run_image_demo();
+#else
+			berlinDance();
+#endif
 			ui_invalidate();
 			break;
 		default:
@@ -793,4 +888,3 @@ void menu_screen(void)
 		}
 	}
 }
-#endif

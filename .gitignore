@@ -84,8 +84,9 @@ cmake-build-*/
 .mypy_cache
 flake8_output.txt
 
-# ESP-IDF default build directory name
+# ESP-IDF default build directory name, and the one for the OLED
 build
+build-oled
 
 # lock files for examples and components
 dependencies.lock

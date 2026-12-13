@@ -220,11 +220,17 @@ uint8_t u8g2_esp32_i2c_byte_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void 
 	case U8X8_MSG_BYTE_END_TRANSFER:
 	{
 
-		i2s_user_unlock();
 		ESP_LOGD(TAG, "End I2C transfer.");
 		ESP_ERROR_CHECK(i2c_master_stop(handle_i2c));
-		ESP_ERROR_CHECK(i2c_master_cmd_begin(I2C_MASTER_NUM, handle_i2c, I2C_TIMEOUT_MS / portTICK_PERIOD_MS));
+		// One bad transfer only spoils a bit of the picture, so it must not
+		// restart the keyboard
+		const esp_err_t error = i2c_master_cmd_begin(I2C_MASTER_NUM, handle_i2c, I2C_TIMEOUT_MS / portTICK_PERIOD_MS);
 		i2c_cmd_link_delete(handle_i2c);
+		i2s_user_unlock();
+		if (error != ESP_OK)
+		{
+			ESP_LOGW(TAG, "oled transfer failed: %s", esp_err_to_name(error));
+		}
 		break;
 	}
 	}
