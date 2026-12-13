@@ -388,7 +388,7 @@ void wifiInit(void *params)
 				{
 					pass = malloc(passLen);
 					nvs_get_str(nvs, "pass", pass, &passLen);
-					ESP_LOGI(":", "save pass: %s", pass);
+					ESP_LOGI(":", "password found");
 					// myflag = false;
 				}
 			}

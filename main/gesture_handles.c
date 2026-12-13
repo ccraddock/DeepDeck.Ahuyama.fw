@@ -284,9 +284,7 @@ void read_gesture()
 // How to process gesture activity
 void gesture_command(uint8_t command, uint16_t gesture_commands[GESTURE_SIZE])
 {
-	uint8_t modifier = 0;
 	uint16_t action;
-	uint8_t key_state[REPORT_LEN] = {0};
 
 	if (command != 0)
 	{
@@ -300,45 +298,6 @@ void gesture_command(uint8_t command, uint16_t gesture_commands[GESTURE_SIZE])
 			// continue;
 		}
 
-		// checking for macros
-		/* These three are one chain. They used to be separate ifs, so a layer
-		 * or macro action also fell into the "regular key" branch at the bottom
-		 * and sent its keycode cut down to 8 bits as well. Only total_macros of
-		 * the macro keycodes have a macro behind them; the rest send nothing. */
-		else if ((action >= MACRO_BASE_VAL) && (action <= MACRO_HOLD_MAX_VAL))
-		{
-			ESP_LOGI("gesture", "MACRO: %d", action);
-			for (uint8_t i = 0; i < MACRO_LEN && (action - MACRO_BASE_VAL) < total_macros; i++)
-			{
-				uint16_t key = user_macros[action - MACRO_BASE_VAL].key[i];
-
-				if (key == KC_NO)
-				{
-					break;
-				}
-				// ESP_LOGI("PressMacro", "keycode: %d", keycode - MACRO_BASE_VAL);
-				key_state[i + 2] = key; // 2 is an offset, as 0 and 1 are used for other reasons
-				modifier |= check_modifier(key);
-			}
-			key_state[0] = modifier;
-			xQueueSend(keyboard_q, (void *)&key_state, (TickType_t)0);
-
-			// release macro
-			for (uint8_t i = 0; i < MACRO_LEN && (action - MACRO_BASE_VAL) < total_macros; i++)
-			{
-				// uint16_t key = macros[keycode - MACRO_BASE_VAL][i];
-				uint16_t key = user_macros[action - MACRO_BASE_VAL].key[i];
-
-				// ESP_LOGI("releaseMacro", "keycode: %d", keycode - MACRO_BASE_VAL);
-				key_state[i + 2] = 0; // 2 is an offset, as 0 and 1 are used for other reasons
-				// ESP_LOGI("releaseMacro", "report_id: %d", i + 2);
-				modifier &= ~check_modifier(key);
-				// ESP_LOGI("releaseMacro", "Key: %d", key);
-			}
-			key_state[0] = modifier;
-			xQueueSend(keyboard_q, (void *)&key_state, (TickType_t)0);
-		}
-
 		// checking media actions
 		else if (action >= KC_MEDIA_NEXT_TRACK && action <= KC_MEDIA_REWIND)
 		{
@@ -347,14 +306,9 @@ void gesture_command(uint8_t command, uint16_t gesture_commands[GESTURE_SIZE])
 			media_control_release(action);
 		}
 
-		// Otherwise Regular keys
 		else
 		{
-			ESP_LOGI("Gesture", "Regular key detected: %d", action);
-			key_state[2] = action;
-			xQueueSend(keyboard_q, (void *)&key_state, (TickType_t)0);
-			key_state[2] = 0;
-			xQueueSend(keyboard_q, (void *)&key_state, (TickType_t)0);
+			keypress_tap(action); // a key or a macro
 		}
 	}
 

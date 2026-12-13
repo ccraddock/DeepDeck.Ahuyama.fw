@@ -371,7 +371,7 @@ void key_reports(void *pvParameters)
 			if (memcmp(past_report, none, sizeof(none)) != 0 && keyboard_q != NULL)
 			{
 				memset(past_report, 0, sizeof(past_report));
-				xQueueSend(keyboard_q, none, (TickType_t)0);
+				keypress_send(none);
 			}
 			agent_mode_scan_keys();
 			vTaskDelay(pdMS_TO_TICKS(10));
@@ -423,7 +423,7 @@ void key_reports(void *pvParameters)
 
 			if (BLE_EN == 1)
 			{
-				xQueueSend(keyboard_q, pReport, (TickType_t)0);
+				keypress_send(pReport);
 			}
 			if (input_str_q != NULL)
 			{

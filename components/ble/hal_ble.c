@@ -138,7 +138,8 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event,
 		esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, true);
 		break;
 	case ESP_GAP_BLE_AUTH_CMPL_EVT:
-		sec_conn = true;
+		// Failed means connected, but without the encryption that keys need
+		sec_conn = param->ble_security.auth_cmpl.success;
 		esp_bd_addr_t bd_addr;
 		memcpy(bd_addr, param->ble_security.auth_cmpl.bd_addr,
 				sizeof(esp_bd_addr_t));

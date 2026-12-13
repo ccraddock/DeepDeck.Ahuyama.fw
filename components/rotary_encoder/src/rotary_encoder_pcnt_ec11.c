@@ -338,27 +338,11 @@ encoder_state_t encoder_state(rotary_encoder_t *encoder)
     return EncoderState;
 }
 
-// checking if a modifier key was pressed
-uint16_t check_key_modifier(uint16_t key) {
-
-    uint8_t cur_mod = 0;
-    // these are the modifier keys
-    if ((KC_LCTRL <= key) && (key <= KC_RGUI)) {
-        cur_mod = (1 << (key - KC_LCTRL));
-        return cur_mod;
-    }
-    return 0;
-}
-
-
 //How to process encoder activity
 void encoder_command(uint8_t command, uint16_t encoder_commands[ENCODER_SIZE]){
-    uint8_t type = encoder_commands[0];
     uint16_t action;
     uint8_t media_state[2] = {0,0};
     uint8_t mouse_state[5] = {0,0,0,0,0};
-    uint8_t key_state[REPORT_LEN] = {0};
-    uint8_t modifier = 0;
 
     if(command != ENC_IDLE)
     {
@@ -409,11 +393,11 @@ void encoder_command(uint8_t command, uint16_t encoder_commands[ENCODER_SIZE]){
             switch(action)
             {
                 case KC_MS_UP:
-                    mouse_state[2] = 15;
+                    mouse_state[2] = -15; // up the screen
                     break;
 
                 case KC_MS_DOWN:
-                    mouse_state[2] = -15;
+                    mouse_state[2] = 15;
                     break;
 
                 case KC_MS_LEFT:
@@ -446,53 +430,15 @@ void encoder_command(uint8_t command, uint16_t encoder_commands[ENCODER_SIZE]){
             mouse_state[3] = 0;
             xQueueSend(mouse_q,(void*)&mouse_state, (TickType_t) 0);
         }
-        //Review Macro actions
-        else if(action >= MACRO_BASE_VAL && action < MACRO_HOLD_MAX_VAL)
-        {
-            ESP_LOGI("Encoder","Macro detected %d", action);
-
-            // macros[] has MACROS_NUM rows. A macro keycode past them sends nothing,
-            // but must not reach the plain key branch, which would truncate and type it.
-            for (uint8_t i = 0; i < MACRO_LEN && (action - MACRO_BASE_VAL) < MACROS_NUM; i++) 
-            {
-                uint16_t key = macros[action - MACRO_BASE_VAL][i];
-                if (key == KC_NO)
-                {
-                    break;
-                }
-                key_state[2+i] = key;
-                modifier |= check_key_modifier(key);
-           
-                //ESP_LOGI("KEY sent", "macroid: %d", key);
-            }
-            key_state[0] = modifier;
-            xQueueSend(keyboard_q,(void*)&key_state, (TickType_t) 0);
-            for (uint8_t i = 0; i < MACRO_LEN && (action - MACRO_BASE_VAL) < MACROS_NUM; i++) {
-                uint16_t key = macros[action - MACRO_BASE_VAL][i];
-                if (key == KC_NO)
-                {
-                    break;
-                }
-                key_state[2+i] = 0;
-                modifier &= ~check_key_modifier(key);
-            }
-            key_state[0] = modifier;
-            xQueueSend(keyboard_q,(void*)&key_state, (TickType_t) 0);
-        }
         // Review Layer actions
         else if(action >= LAYER_ADJUST_MIN && action <= LAYER_ADJUST_MAX)
         {
             ESP_LOGI("Encoder","Layer action detected");
             layer_adjust(action);
         }
-        //Review Key actions
         else
         {
-            ESP_LOGI("Encoder","Regular key detected: %d", action);
-            key_state[2] = action;
-            xQueueSend(keyboard_q,(void*)&key_state, (TickType_t) 0);
-            key_state[2] = 0;
-            xQueueSend(keyboard_q,(void*)&key_state, (TickType_t) 0);
+            keypress_tap(action); // a key or a macro
         }
     } 
     

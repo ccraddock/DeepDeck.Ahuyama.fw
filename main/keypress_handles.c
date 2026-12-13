@@ -32,6 +32,7 @@
 #include "rgb_led.h"
 #include "gesture_handles.h"
 #include "esp_timer.h"
+#include <sys/lock.h>
 // For screensaver_wake(). This file is both #included by deepdeck_tasks.c and
 // listed in main/CMakeLists.txt, so it has to compile standalone as well.
 #include "deepdeck_tasks.h"
@@ -40,21 +41,10 @@
 
 #define KEY_PRESS_TAG "KEY_PRESS"
 
-/*
- * Current state of the keymap,each cell will hold the location of the key in the key report,
- *if a key is not in the report it will be set to 0
- */
-
-uint8_t KEY_STATE[MATRIX_ROWS][KEYMAP_COLS] = {0};
-uint16_t led_status = 0;
-uint8_t modifier = 0;
 uint16_t keycode = 0;
 
 // Sizing the report for N-key rollover
 uint8_t current_report[REPORT_LEN] = {0};
-
-// Array to send when releasing macros
-uint8_t macro_release[3] = {0};
 
 // Flag in order to know when to ignore layer change on layer hold
 uint8_t layer_hold_flag = 0;
@@ -194,6 +184,77 @@ void layer_adjust(uint16_t keycode)
 	prev_time = cur_time;
 }
 
+// ------------------ Reports -------------------------------------------------
+
+/* What the computer was last told is held down. Anything else that presses keys,
+ * like the knobs, adds to it and goes back to it, so it does not let go of them. */
+static uint8_t sent_report[REPORT_LEN] = {0};
+static _lock_t sent_lock; // or a knob could bring back a key that was just let go
+
+static void add_key(uint8_t report[REPORT_LEN], uint16_t key)
+{
+	const uint8_t mod = check_modifier(key);
+
+	report[0] |= mod;
+	for (int i = MOD_LED_BYTES; mod == 0 && key != KC_NO && i < REPORT_LEN; i++)
+	{
+		if (report[i] == (uint8_t)key)
+		{
+			break; // another key has it down already
+		}
+		if (report[i] == 0)
+		{
+			report[i] = key;
+			break;
+		}
+	}
+}
+
+// @param action a key or a macro. Other actions type nothing
+static void add_action(uint8_t report[REPORT_LEN], uint16_t action)
+{
+	if (action >= MACRO_BASE_VAL && action <= MACRO_HOLD_MAX_VAL)
+	{
+		/* Only total_macros of these have a macro behind them. The rest do
+		 * nothing, because cut down to 8 bits they would type something. */
+		for (int i = 0; i < MACRO_LEN && action - MACRO_BASE_VAL < total_macros; i++)
+		{
+			const uint16_t key = user_macros[action - MACRO_BASE_VAL].key[i];
+
+			if (key == KC_NO)
+			{
+				break;
+			}
+			add_key(report, key);
+		}
+	}
+	else if (!(action > LAYER_ADJUST_MIN && action < LAYER_ADJUST_MAX) &&
+			 !(action >= LAYER_HOLD_BASE_VAL && action <= LAYER_HOLD_MAX_VAL))
+	{
+		add_key(report, action);
+	}
+}
+
+void keypress_send(const uint8_t report[REPORT_LEN])
+{
+	_lock_acquire(&sent_lock);
+	memcpy(sent_report, report, REPORT_LEN);
+	xQueueSend(keyboard_q, sent_report, (TickType_t)0);
+	_lock_release(&sent_lock);
+}
+
+void keypress_tap(uint16_t action)
+{
+	uint8_t report[REPORT_LEN];
+
+	_lock_acquire(&sent_lock);
+	memcpy(report, sent_report, REPORT_LEN);
+	add_action(report, action);
+	xQueueSend(keyboard_q, report, (TickType_t)0);
+	xQueueSend(keyboard_q, sent_report, (TickType_t)0);
+	_lock_release(&sent_lock);
+}
+
 uint8_t matrix_prev_state[MATRIX_ROWS][MATRIX_COLS] = {0};
 
 /* What each key meant when it went down. The layer can change while a key is
@@ -232,8 +293,6 @@ uint8_t *check_key_state(dd_layer *keymap)
 				rgb_key_led_press(row, col); // report the pressed key
 #endif
 
-				uint16_t report_index = (2 + col + row * KEYMAP_COLS);
-
 				if (matrix_state[row][col - MATRIX_COLS * pad] == 1)
 				{
 					pressed_keycode[row][col] = keymap->key_map[row][col];
@@ -250,7 +309,6 @@ uint8_t *check_key_state(dd_layer *keymap)
 				// 	}
 				// }
 
-				led_status = check_led_status(keycode);
 				if (matrix_state[row][col - MATRIX_COLS * pad] == 1)
 				{
 
@@ -293,37 +351,6 @@ uint8_t *check_key_state(dd_layer *keymap)
 						continue;
 					}
 
-					// checking for macros
-					// if ((keycode >= MACRO_BASE_VAL) && (keycode <= LAYER_HOLD_BASE_VAL))
-					if ((keycode >= MACRO_BASE_VAL) && (keycode <= MACRO_HOLD_MAX_VAL))
-					{
-						/* Only total_macros of these keycodes have a macro behind
-						 * them. The rest do nothing - but they still stop here,
-						 * because the plain key path below would cut the keycode
-						 * down to 8 bits and type whatever that happened to be. */
-						for (uint8_t i = 0; i < MACRO_LEN && (keycode - MACRO_BASE_VAL) < total_macros; i++)
-						{
-							// uint16_t key = macros[keycode - MACRO_BASE_VAL][i];
-							uint16_t key = user_macros[keycode - MACRO_BASE_VAL].key[i];
-
-							if (key == KC_NO)
-							{
-								// ESP_LOGI("BREAK", "BREAK");
-								break;
-							}
-							// ESP_LOGI("PressMacro", "keycode: %d", keycode - MACRO_BASE_VAL);
-							// current_report[REPORT_LEN - 1 - i] = key;
-							current_report[i + 2] = key; // 2 is an offset, as 0 and 1 are used for other reasons
-							// ESP_LOGI("PressMacro", "report_id: %d", i + 2);
-							modifier |= check_modifier(key);
-							// ESP_LOGI("PressMacro", "Key: %d", key);
-							// printf("\nmodifier:%d", modifier);
-						}
-
-						// ESP_LOGI("--", "Macro selected");
-						continue;
-					}
-
 					// checking for media control keycodes
 					if ((keycode >= KC_MEDIA_NEXT_TRACK) && (keycode <= KC_AUDIO_VOL_DOWN))
 					{
@@ -336,11 +363,6 @@ uint8_t *check_key_state(dd_layer *keymap)
 					//					continue;
 					//				}
 
-					if (current_report[report_index] == 0)
-					{
-						modifier |= check_modifier(keycode);
-						current_report[report_index] = keycode;
-					}
 				}
 				if (matrix_state[row][col - MATRIX_COLS * pad] == 0)
 				{
@@ -360,46 +382,32 @@ uint8_t *check_key_state(dd_layer *keymap)
 								 current_layout);
 					}
 
-					// checking if macro was released
-					// if ((keycode >= MACRO_BASE_VAL) && (keycode <= LAYER_HOLD_BASE_VAL))
-					if ((keycode >= MACRO_BASE_VAL) && (keycode < MACRO_BASE_VAL + total_macros))
+					// checking for media control keycodes
+					if ((keycode >= KC_MEDIA_NEXT_TRACK) && (keycode <= KC_AUDIO_VOL_DOWN))
 					{
-						for (uint8_t i = 0; i < MACRO_LEN; i++)
-						{
-							// uint16_t key = macros[keycode - MACRO_BASE_VAL][i];
-							uint16_t key = user_macros[keycode - MACRO_BASE_VAL].key[i];
-
-							// ESP_LOGI("releaseMacro", "keycode: %d", keycode - MACRO_BASE_VAL);
-							current_report[i + 2] = 0; // 2 is an offset, as 0 and 1 are used for other reasons
-							// ESP_LOGI("releaseMacro", "report_id: %d", i + 2);
-							modifier &= ~check_modifier(key);
-							// ESP_LOGI("releaseMacro", "Key: %d", key);
-						}
-						// ESP_LOGI("--", "Macro selected. KEYCODE: %d", keycode);
-					}
-
-					if (current_report[report_index] != 0)
-					{
-						led_status = 0;
-						
-
-						modifier &= ~check_modifier(keycode);
-						current_report[KEY_STATE[row][col]] = 0;
-						current_report[report_index] = 0;
-
-						// checking for media control keycodes
-						if ((keycode >= KC_MEDIA_NEXT_TRACK) && (keycode <= KC_AUDIO_VOL_DOWN))
-						{
-							media_control_release(keycode);
-						}
+						media_control_release(keycode);
 					}
 				}
 			}
 		}
 		memcpy(matrix_prev_state, matrix_state, sizeof(matrix_state));
 	}
-	current_report[0] = modifier;
-	current_report[1] = led_status;
+
+	/* Built from everything that is held, every time. Keeping it up to date with
+	 * each press and release went wrong when a macro and a key, or two macros,
+	 * had a modifier in common or wanted the same place. */
+	memset(current_report, 0, sizeof(current_report));
+	for (uint8_t row = 0; row < MATRIX_ROWS; row++)
+	{
+		for (uint8_t col = 0; col < MATRIX_COLS; col++)
+		{
+			if (matrix_prev_state[row][col] == 1)
+			{
+				add_action(current_report, pressed_keycode[row][col]);
+				current_report[1] |= check_led_status(pressed_keycode[row][col]);
+			}
+		}
+	}
 	return current_report;
 }
 

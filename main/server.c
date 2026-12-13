@@ -417,7 +417,7 @@ esp_err_t connect_url_handler(httpd_req_t *req)
 	}
 
 	printf("WIFI SSID \"%s\"\n", ssid->valuestring);
-	printf("WIFI PASS \"%s\"\n", pass->valuestring);
+	printf("WIFI PASS received\n");
 
 	nvs_flash_init();
 	nvs_handle_t nvs;
