@@ -84,8 +84,10 @@
 // Gesture sensor. Comment to disable
 // #define GESTURE_ENABLE
 
-// Wifi. Comment to disable
-#define WIFI_ENABLE
+// Wifi and the web interface, which is all the wifi is used for. Uncomment to
+// enable. Without it, layers and macros can only be changed in keymap.c, see
+// LAYER_MODIFICATION_MODE below.
+// #define WIFI_ENABLE
 
 // MDNS. Comment to disable
 // #define USE_MDNS

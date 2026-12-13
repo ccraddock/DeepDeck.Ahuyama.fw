@@ -62,7 +62,11 @@ int DROP_H = 0;
 int offset_x_batt = 0;
 int offset_y_batt = 0;
 
+#ifdef WIFI_ENABLE
 char current_ip[16] = "...";
+#else
+char current_ip[16] = "";
+#endif
 static volatile bool wifi_status_dirty = false;
 
 #define BT_ICON 0x5e
