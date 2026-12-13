@@ -867,6 +867,23 @@ esp_err_t nvs_load_led_mode(rgb_mode_t *led_mode)
 			rgb_mode_defaults(&defaults);
 			led_mode->V = defaults.V;
 		}
+
+		/* That firmware zeroed speed and saturation the same way. A speed of 0
+		 * is never useful, so it marks settings that still need repairing, even
+		 * if V has been repaired and saved since. Full saturation, because 0
+		 * turns every colour white. With a real speed, a saturation of 0 is a
+		 * valid choice and is left alone. */
+		if (led_mode->speed == 0)
+		{
+			rgb_mode_t defaults;
+
+			rgb_mode_defaults(&defaults);
+			led_mode->speed = defaults.speed;
+			if (led_mode->S == 0)
+			{
+				led_mode->S = 100;
+			}
+		}
 	}
 	else
 	{

@@ -22,6 +22,9 @@
 
 static const char *TAG = "RGB_LEDs";
 
+/* How far the rainbow moves per frame, in degrees of hue */
+#define RGB_RAINBOW_STEP 2
+
 led_strip_t *rgb_key;
 led_strip_t *rgb_notif;
 rbg_key rgb_key_status[RGB_LED_KEYBOARD_NUMBER];
@@ -422,23 +425,18 @@ void key_led_modes(void)
 
         if (modes == RGB_MODE_SPARKS) // Rainbow
         {
-            for (int i = 0; i < 3; i++)
+            /* Every key stays lit and the colours move along a little each
+             * frame. This used to light a third of the keys at a time and blank
+             * them in between, which looked like flickering. */
+            for (int j = 0; j < RGB_LED_KEYBOARD_NUMBER; j++)
             {
-                for (int j = i; j < RGB_LED_KEYBOARD_NUMBER; j += 3)
-                {
-                    // Build RGB values
-                    hue = j * 360 / RGB_LED_KEYBOARD_NUMBER + start_rgb;
-                    hsv2rgb(hue, led_mode.S, led_mode.V, &red, &green, &blue);
-                    // Write RGB values to strip driver
-                    ESP_ERROR_CHECK(key_set_pixel(j, red, green, blue));
-                }
-                // Flush RGB values to LEDs
-                ESP_ERROR_CHECK(rgb_key->refresh(rgb_key, 100));
-                vTaskDelay(pdMS_TO_TICKS(led_mode.speed));
-                rgb_key->clear(rgb_key, 50);
-                vTaskDelay(pdMS_TO_TICKS(RGB_LED_REFRESH_SPEED));
+                hue = j * 360 / RGB_LED_KEYBOARD_NUMBER + start_rgb;
+                hsv2rgb(hue, led_mode.S, led_mode.V, &red, &green, &blue);
+                ESP_ERROR_CHECK(key_set_pixel(j, red, green, blue));
             }
-            start_rgb += 60;
+            ESP_ERROR_CHECK(rgb_key->refresh(rgb_key, 100));
+            start_rgb = (start_rgb + RGB_RAINBOW_STEP) % 360;
+            vTaskDelay(pdMS_TO_TICKS(led_mode.speed));
         }
 
         /*
