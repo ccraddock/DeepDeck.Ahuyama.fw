@@ -347,8 +347,6 @@ void encoder_report(void *pvParameters)
 {
 	uint8_t encoder1_status = 0;
 	uint8_t encoder2_status = 0;
-	uint8_t past_encoder1_state = 0;
-	uint8_t past_encoder2_state = 0;
 
 	rotary_encoder_t *encoder_a = NULL;
 	rotary_encoder_t *encoder_b = NULL;
@@ -386,7 +384,8 @@ void encoder_report(void *pvParameters)
 	{
 		encoder1_status = encoder_state(encoder_a);
 
-		if (encoder1_status != past_encoder1_state)
+		// Every status is reported once, so two in a row are two events
+		if (encoder1_status != ENC_IDLE)
 		{
 			DEEP_SLEEP = false;
 			screensaver_wake();
@@ -409,15 +408,14 @@ void encoder_report(void *pvParameters)
 				encoder_command(encoder1_status,
 								key_layouts[current_layout].left_encoder_map);
 			}
-			past_encoder1_state = encoder1_status;
 		}
 
 		encoder2_status = encoder_state(encoder_b);
 
-		if (encoder2_status != past_encoder2_state)
+		if (encoder2_status != ENC_IDLE)
 		{
 
-			if ((encoder2_status != ENC_IDLE) && (!gesture_disable_g))
+			if (!gesture_disable_g)
 			{
 				ESP_LOGI("Encoder 2", "USED");
 				gesture_disable_g = 1;
@@ -426,8 +424,13 @@ void encoder_report(void *pvParameters)
 			DEEP_SLEEP = false;
 			screensaver_wake();
 
+			if (deepdeck_status == S_SETTINGS)
+			{
+				// The left knob drives the menu. Keep this one from typing
+				// on the computer while it is open.
+			}
 			// Check if both encoder are pushed, to enter settings mode.
-			if (encoder2_status == ENC_BUT_LONG_PRESS && encoder_push_state(encoder_a))
+			else if (encoder2_status == ENC_BUT_LONG_PRESS && encoder_push_state(encoder_a))
 			{
 				// Enter Setting mode.
 				deepdeck_status = S_SETTINGS;
@@ -438,10 +441,8 @@ void encoder_report(void *pvParameters)
 				encoder_command(encoder2_status,
 								key_layouts[current_layout].right_encoder_map);
 			}
-
-			past_encoder2_state = encoder2_status;
 		}
-		taskYIELD();
+		vTaskDelay(pdMS_TO_TICKS(10));
 	}
 }
 

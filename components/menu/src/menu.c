@@ -435,6 +435,11 @@ uint8_t menu_selection2(u8g2_t *u8g2, menu_t current_menu)
   }
   ESP_LOGI("MENU_SELECTION2", "%d", num_items);
 
+  // A tall screen has room for more lines than a short menu has items, and
+  // every visible line is read from the item array.
+  if (u8sl.visible > num_items)
+    u8sl.visible = num_items;
+
   u8sl.total = num_items;
   u8sl.first_pos = 0;
   u8sl.current_pos = start_pos;
@@ -490,6 +495,7 @@ uint8_t menu_selection2(u8g2_t *u8g2, menu_t current_menu)
         u8sl_Prev(&u8sl);
         break;
       }
+      vTaskDelay(pdMS_TO_TICKS(10));
     }
     menu_event = MENU_NONE;
   }

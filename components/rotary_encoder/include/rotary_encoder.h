@@ -141,9 +141,11 @@ struct rotary_encoder_t {
     int8_t encoder_s_active_low;
     int16_t last_encoder_count;
     encoder_fsm_t fsm_state;
-    uint32_t fsm_timer;
-    uint32_t long_pressed_time;
-    uint32_t short_pressed_time;
+    uint32_t fsm_timer;          /*!< When the button state machine last changed state, in ms */
+    uint32_t long_pressed_time;  /*!< Holding this long is a long press, in ms */
+    uint32_t short_pressed_time; /*!< A second press within this time is a double press, in ms */
+    uint8_t button_pressed;      /*!< Debounced button state */
+    uint32_t button_stable_since; /*!< When the button last read the same as button_pressed, in ms */
 
 };
 
@@ -182,7 +184,8 @@ void encoder_command(uint8_t command, uint16_t encoder_commands[ENCODER_SIZE]);
 
 
 /**
- * @brief Return the state of the encoder push button.
+ * @brief Return the debounced state of the encoder push button, as of the
+ *        last call to encoder_state().
  *
  * @param 
  * @return

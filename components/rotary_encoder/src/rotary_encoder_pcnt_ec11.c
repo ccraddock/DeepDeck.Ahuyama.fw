@@ -37,6 +37,10 @@ static const char *TAG = "rotary_encoder";
         }                                                                         \
     } while (0)
 
+#define BUTTON_LONG_PRESS_MS   800
+#define BUTTON_DOUBLE_PRESS_MS 300
+#define BUTTON_DEBOUNCE_MS     20
+
 #define EC11_PCNT_DEFAULT_HIGH_LIMIT (100)
 #define EC11_PCNT_DEFAULT_LOW_LIMIT  (-100)
 
@@ -178,8 +182,10 @@ esp_err_t rotary_encoder_new_ec11(const rotary_encoder_config_t *config, rotary_
     ec11->parent.last_encoder_count = 0;
     ec11->parent.fsm_state = S_IDLE;
     ec11->parent.fsm_timer = 0;
-    ec11->parent.long_pressed_time =  100000;
-    ec11->parent.short_pressed_time = 60000;
+    ec11->parent.long_pressed_time = BUTTON_LONG_PRESS_MS;
+    ec11->parent.short_pressed_time = BUTTON_DOUBLE_PRESS_MS;
+    ec11->parent.button_pressed = 0;
+    ec11->parent.button_stable_since = esp_log_timestamp();
 
     //Configure Encoder button
     if(config->button_gpio_num != GPIO_NUM_NC)
@@ -202,7 +208,24 @@ err:
 
 uint8_t encoder_push_state(rotary_encoder_t *encoder)
 {
-    return gpio_get_level(encoder->encoder_s_pin) ^ encoder->encoder_s_active_low;
+    return encoder->button_pressed;
+}
+
+// A change only counts once it has lasted BUTTON_DEBOUNCE_MS. Without this, one
+// wrong reading during a hold ends it and it can never become a long press.
+static void debounce_button(rotary_encoder_t *encoder, uint32_t now)
+{
+    uint8_t pressed = gpio_get_level(encoder->encoder_s_pin) ^ encoder->encoder_s_active_low;
+
+    if (pressed == encoder->button_pressed)
+    {
+        encoder->button_stable_since = now;
+    }
+    else if (now - encoder->button_stable_since >= BUTTON_DEBOUNCE_MS)
+    {
+        encoder->button_pressed = pressed;
+        encoder->button_stable_since = now;
+    }
 }
 
 //Check encoder state, currently defined for Vol +/= and mute
@@ -213,17 +236,24 @@ encoder_state_t encoder_state(rotary_encoder_t *encoder)
     int16_t PastEncoderCount = encoder->last_encoder_count;
     
     EncoderCount = encoder->get_counter_value(encoder);
-    
+
+    // Report one step per call. Several can arrive between two calls when the
+    // knob is turned fast, and the rest are picked up by the next calls.
     if(EncoderCount > PastEncoderCount){
+        EncoderCount = PastEncoderCount + 1;
         EncoderState = ENC_UP;
         //ESP_LOGI("Encoder","up");
     }
-    if(EncoderCount < PastEncoderCount){
+    else if(EncoderCount < PastEncoderCount){
+        EncoderCount = PastEncoderCount - 1;
         EncoderState = ENC_DOWN;
         //ESP_LOGI("Encoder","down");
     }
     if (encoder->encoder_s_pin != GPIO_NUM_NC)
     {
+        const uint32_t now = esp_log_timestamp();
+        debounce_button(encoder, now);
+
         //FSM for the button state
         switch(encoder->fsm_state)
         {
@@ -232,7 +262,7 @@ encoder_state_t encoder_state(rotary_encoder_t *encoder)
                 if(encoder_push_state(encoder) == 1)
                 {
                     encoder->fsm_state=S_BUTTON_PRESSED;
-                    encoder->fsm_timer=0;
+                    encoder->fsm_timer=now;
                     //ESP_LOGI("Encoder FSM","IDLE->PRESSED");
                 }
             break;
@@ -241,17 +271,16 @@ encoder_state_t encoder_state(rotary_encoder_t *encoder)
                 if(encoder_push_state(encoder) == 0)
                 {
                     encoder->fsm_state=S_BUTTON_RELEASED;
-                    encoder->fsm_timer=0;
+                    encoder->fsm_timer=now;
                     //ESP_LOGI("Encoder FSM", "PRESSED->RELEASED");
                 }
                 else
                 {
-                    encoder->fsm_timer=encoder->fsm_timer+1;
                     //Long Pressed
-                    if( encoder->fsm_timer > encoder->long_pressed_time)
+                    if( now - encoder->fsm_timer >= encoder->long_pressed_time)
                     {
                         encoder->fsm_state=S_LONG_PRESSED;
-                        encoder->fsm_timer=0;
+                        encoder->fsm_timer=now;
                         EncoderState = ENC_BUT_LONG_PRESS;
                         //ESP_LOGI("Encoder","Long Pressed");
                         //ESP_LOGI("Encoder FSM","PRESSED->LONG_PRESSED");
@@ -264,19 +293,18 @@ encoder_state_t encoder_state(rotary_encoder_t *encoder)
                 if(encoder_push_state(encoder) == 1)
                 {
                     encoder->fsm_state=S_DOUBLE_PRESSED;
-                    encoder->fsm_timer=0;
+                    encoder->fsm_timer=now;
                     EncoderState = ENC_BUT_DOUBLE_PRESS;
                     //ESP_LOGI("Encoder","Double Pressed");
                     //ESP_LOGI("Encoder FSM","RELEASE->DOUBLE_PRESS");
                 }
                 else
                 {
-                    encoder->fsm_timer=encoder->fsm_timer+1;
                     //Short Pressed
-                    if( encoder->fsm_timer > encoder->short_pressed_time)
+                    if( now - encoder->fsm_timer >= encoder->short_pressed_time)
                     {
                         encoder->fsm_state=S_IDLE;
-                        encoder->fsm_timer=0;
+                        encoder->fsm_timer=now;
                         EncoderState = ENC_BUT_SHORT_PRESS;
                         //ESP_LOGI("Encoder","Pressed");
                         //ESP_LOGI("Encoder FSM","RELEASED->IDLE");
@@ -289,7 +317,7 @@ encoder_state_t encoder_state(rotary_encoder_t *encoder)
                 if(encoder_push_state(encoder) == 0)
                 {
                     encoder->fsm_state=S_IDLE;
-                    encoder->fsm_timer=0;
+                    encoder->fsm_timer=now;
                     //ESP_LOGI("Encoder FSM","LONG_PRESSED->IDLE");
                 }
             break;
@@ -299,7 +327,7 @@ encoder_state_t encoder_state(rotary_encoder_t *encoder)
                 if(encoder_push_state(encoder) == 0)
                 {
                     encoder->fsm_state=S_IDLE;
-                    encoder->fsm_timer=0;
+                    encoder->fsm_timer=now;
                     //ESP_LOGI("Encoder FSM","DOUBLE_PRESSED->IDLE");
                 }
             break;
