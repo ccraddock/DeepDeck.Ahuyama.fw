@@ -70,6 +70,10 @@ void ui_dot(float x, float y, float radius, uint32_t color);
 void ui_ring(float x, float y, float radius, float width, uint32_t color);
 /** Part of a ring, clockwise. Degrees, 0 is to the right and 90 is down. */
 void ui_arc(float x, float y, float radius, float width, float from, float to, uint32_t color);
+/** One bit for each pixel, rows padded to bytes, first pixel in the top bit */
+void ui_bitmap(int x, int y, int w, int h, const unsigned char *bits, uint32_t color);
+/** A row of dots ending at right, for pages that follow each other */
+void ui_dots(int right, int y, int count, int current, uint32_t color);
 /** A horizontal rainbow */
 void ui_rainbow(int x, int y, int w, int h);
 

@@ -229,6 +229,31 @@ void ui_arc(float x, float y, float radius, float width, float from, float to, u
 	}
 }
 
+void ui_bitmap(int x, int y, int w, int h, const unsigned char *bits, uint32_t color)
+{
+	const uint16_t c = to_565(color);
+	const int stride = (w + 7) / 8;
+
+	for (int py = y < top ? top : y; py < y + h && py < top + STRIP_H; py++)
+	{
+		for (int px = 0; px < w; px++)
+		{
+			if (bits[(py - y) * stride + px / 8] & (0x80 >> (px & 7)))
+			{
+				strip[py - top][x + px] = c;
+			}
+		}
+	}
+}
+
+void ui_dots(int right, int y, int count, int current, uint32_t color)
+{
+	for (int i = 0; i < count; i++)
+	{
+		ui_dot(right - 2.5f - (count - 1 - i) * 8, y, i == current ? 2.6f : 1.8f, i == current ? color : 0x404658);
+	}
+}
+
 void ui_rainbow(int x, int y, int w, int h)
 {
 	for (int px = 0; px < w; px++)

@@ -4,7 +4,7 @@ import re
 
 NONE, IDLE, BUSY, DONE, NEEDS = range(5)
 STATE_NAMES = ("none", "idle", "busy", "finished", "needs you")
-SLOTS = 16
+SLOTS = [slot for slot in range(16) if slot != 3]  # 3 is the layer key
 NAME_BYTES = 20
 
 # Tools that are themselves a question to the user
@@ -101,7 +101,7 @@ class Agents:
             return self.by_pid[pid]
         tty, cwd, program = self.look_up(pid)
         used = {a.slot for a in self.by_pid.values()}
-        free = [s for s in range(SLOTS) if s not in used]
+        free = [s for s in SLOTS if s not in used]
         if tty is None or not free:
             return None
         agent = self.by_pid[pid] = Agent(pid, free[0], short_name(os.path.basename(cwd)), tty, program, cwd)

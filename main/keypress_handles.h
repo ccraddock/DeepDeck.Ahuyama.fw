@@ -10,6 +10,10 @@
 
 
 
+// LOWER and RAISE in keymap.c, for code that does not include it
+#define LAYER_PREVIOUS 401
+#define LAYER_NEXT 402
+
 void layer_adjust(uint16_t keycode);
 void media_control_release(uint16_t keycode);
 void media_control_send(uint16_t keycode);

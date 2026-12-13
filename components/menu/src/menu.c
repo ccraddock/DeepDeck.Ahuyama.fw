@@ -656,12 +656,9 @@ menu_ret menu_berlin_dance(void)
   return mret_none;
 }
 
-static bool agents_chosen = false;
-
-// Opens once the menu has closed, see oled_task()
 menu_ret menu_agents(void)
 {
-  agents_chosen = true;
+  agent_mode_set(true);
   return mret_exit;
 }
 
@@ -670,13 +667,6 @@ menu_ret menu_agent_control(void)
 {
   agent_control_start();
   return mret_exit;
-}
-
-bool menu_agents_chosen(void)
-{
-  const bool chosen = agents_chosen;
-  agents_chosen = false;
-  return chosen;
 }
 
 menu_ret menu_goto_main(void) 

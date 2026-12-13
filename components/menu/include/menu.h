@@ -113,8 +113,6 @@ menu_ret menu_set_brightness(uint8_t percent);
 /** @brief Pass a knob event to the menu on the colour screen */
 void menu_tft_event(menu_event_t event);
 
-/** @brief Was "Agents" picked the last time the menu was open? */
-bool menu_agents_chosen(void);
 
 menu_ret menu_screensaver_off(void);
 menu_ret menu_screensaver_30sec(void);

@@ -122,7 +122,7 @@ static void draw_home(const void *context)
 	const int selected = *(const int *)context;
 
 	ui_fill(UI_BG);
-	ui_header("DeepDeck", key_layouts[current_layout].name);
+	ui_header("DeepDeck", agent_mode_on() ? "Agents" : key_layouts[current_layout].name);
 	for (int i = 0; i < TILE_NUM; i++)
 	{
 		const int x = 6 + i % 2 * 76, y = 19 + i / 2 * 49;
@@ -147,7 +147,8 @@ typedef enum
 	SHOW_TEXT,	  // a value
 	SHOW_COLOR,	  // a swatch
 	SHOW_RAINBOW,
-	SHOW_COLORS	  // the colours of the first keys of the current layer
+	SHOW_COLORS,  // the colours of the first keys of the current layer
+	SHOW_STATES	  // the colours of the agents
 } show_t;
 
 typedef struct
@@ -224,6 +225,16 @@ static void draw_list(const void *context)
 			}
 			room = 100 - text_x;
 			break;
+		case SHOW_STATES:
+		{
+			static const uint32_t states[] = {UI_GREEN, UI_BLUE, UI_BRIGHT_GREEN, UI_RED};
+			for (int k = 0; k < COUNT(states); k++)
+			{
+				ui_dot(108 + k * 10.4f, y + 12, 3.6f, states[k]);
+			}
+			room = 100 - text_x;
+			break;
+		}
 		default:
 			break;
 		}
@@ -372,6 +383,8 @@ static void run_lights(void)
 
 // ------------------ Layers --------------------------------------------------
 
+#define AGENTS_LAYER 0xFF
+
 // @return true if one was picked
 static bool run_layers(void)
 {
@@ -380,7 +393,7 @@ static bool run_layers(void)
 	list_t list = {.title = "Layers", .rows = rows, .active = -1};
 
 	memset(rows, 0, sizeof(rows));
-	for (int i = 0; i < layers_num && list.count < COUNT(rows); i++)
+	for (int i = 0; i < layers_num && list.count < COUNT(rows) - 1; i++)
 	{
 		const dd_layer *layer = &key_layouts[i];
 
@@ -388,7 +401,7 @@ static bool run_layers(void)
 		{
 			continue;
 		}
-		if (i == current_layout)
+		if (i == current_layout && !agent_mode_on())
 		{
 			list.active = list.selected = list.count;
 		}
@@ -398,11 +411,26 @@ static bool run_layers(void)
 		rows[list.count++].color = (uint32_t)layer->layer_color.r << 16 | layer->layer_color.g << 8 | layer->layer_color.b;
 	}
 
-	const int picked = list.count > 0 ? run_list(&list) : -1;
+	if (agent_mode_on())
+	{
+		list.active = list.selected = list.count;
+	}
+	layers[list.count] = AGENTS_LAYER;
+	rows[list.count].name = "Agents";
+	rows[list.count].show = SHOW_STATES;
+	list.count++;
+
+	const int picked = run_list(&list);
 	if (picked < 0)
 	{
 		return false;
 	}
+	if (layers[picked] == AGENTS_LAYER)
+	{
+		agent_mode_set(true);
+		return true;
+	}
+	agent_mode_set(false);
 	current_layout = layers[picked];
 	xQueueSend(layer_recieve_q, &current_layout, 0);
 	return true;
@@ -612,7 +640,7 @@ void menu_screen(void)
 			switch (selected)
 			{
 			case TILE_AGENTS:
-				menu_agents();
+				agent_mode_set(true);
 				return;
 			case TILE_LAYERS:
 				if (run_layers())

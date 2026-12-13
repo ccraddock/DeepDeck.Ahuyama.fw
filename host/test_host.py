@@ -73,6 +73,12 @@ class States(unittest.TestCase):
         agents.event({"pid": 1, "time": 10, "hook_event_name": "PostToolUse"})
         self.assertEqual(agents.by_pid[1].state, ag.DONE)
 
+    def test_layer_key_is_not_used(self):
+        agents = ag.Agents()
+        agents.look_up = lambda pid: ("/dev/pts/0", "/x", "claude")
+        added = [agents.add(pid) for pid in range(1, 18)]
+        self.assertEqual([a.slot for a in added if a], [0, 1, 2, *range(4, 16)])
+
     def test_codex_goes_by_folder(self):
         agents = ag.Agents()
         agents.by_pid = {n: ag.Agent(n, n, "x", "/dev/pts/0", "codex", f"/{n}") for n in (1, 2)}

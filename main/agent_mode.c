@@ -13,6 +13,8 @@
 
 #include "agent_link.h"
 #include "hal_ble.h"
+#include "keypress_handles.h"
+#include "nvs_keymaps.h"
 #include "keyboard_config.h"
 #include "matrix.h"
 #include "menu.h"
@@ -51,6 +53,7 @@ static const char *TAG = "agent";
 #define TITLE_LEN 25
 #define TEXT_LEN 121
 #define PROMPTS 3
+#define LAYER_SLOT (MATRIX_COLS - 1) // the layer key, never an agent
 #define PROMPT_LEN 81
 
 typedef struct
@@ -114,6 +117,8 @@ static QueueHandle_t messages;
 static agent_t agents[AGENT_SLOTS];
 static volatile int8_t selected = -1;
 static volatile view_t view = VIEW_ALL;
+static volatile bool is_on = false;
+static volatile bool ignore_held = false; // keys that were down before it was on
 static char prompts[PROMPTS][PROMPT_LEN];
 static volatile pending_t pending;
 static char note[40];
@@ -395,7 +400,7 @@ static void handle(const message_t *m)
 	switch (m->data[0])
 	{
 	case MSG_AGENT:
-		if (m->length >= 3 && m->data[1] < AGENT_SLOTS && m->data[2] < AGENT_STATE_NUM)
+		if (m->length >= 3 && m->data[1] < AGENT_SLOTS && m->data[1] != LAYER_SLOT && m->data[2] < AGENT_STATE_NUM)
 		{
 			agent_t *agent = &agents[m->data[1]];
 			size_t n = m->length - 3;
@@ -563,7 +568,11 @@ static void key_pressed(uint8_t row, uint8_t col)
 {
 	const uint8_t slot = row * MATRIX_COLS + col;
 
-	if (view == VIEW_ALL)
+	if (slot == LAYER_SLOT)
+	{
+		layer_adjust(LAYER_NEXT);
+	}
+	else if (view == VIEW_ALL)
 	{
 		if (agents[slot].state != AGENT_NONE)
 		{
@@ -579,7 +588,7 @@ static void key_pressed(uint8_t row, uint8_t col)
 			ESP_LOGI(TAG, "selected %d", slot);
 		}
 	}
-	else if (view == VIEW_PROMPTS)
+	else if (view == VIEW_PROMPTS && col < 3)
 	{
 		pick_prompt(row); // the screen has one line for each row of keys
 	}
@@ -608,11 +617,54 @@ static void key_pressed(uint8_t row, uint8_t col)
 	}
 }
 
+void agent_mode_set(bool on)
+{
+	if (on && !is_on)
+	{
+		ignore_held = true;
+		view = VIEW_ALL;
+		current_layout = 0; // for the knobs, and it is the next layer
+		changed = true;
+	}
+	is_on = on;
+	if (!on)
+	{
+		dictate_held = false;
+		pending.action = DO_NOTHING;
+	}
+	if (deepdeck_status != S_SETTINGS) // the menu does it when it closes
+	{
+		deepdeck_status = on ? S_AGENTS : S_NORMAL;
+	}
+}
+
+bool agent_mode_on(void)
+{
+	return is_on;
+}
+
+bool agent_mode_needs_user(void)
+{
+	for (int i = 0; i < AGENT_SLOTS; i++)
+	{
+		if (agents[i].state == AGENT_NEEDS)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void agent_mode_scan_keys(void)
 {
 	static uint8_t previous[MATRIX_ROWS][MATRIX_COLS];
 
 	scan_matrix();
+	if (ignore_held)
+	{
+		ignore_held = false;
+		memcpy(previous, MATRIX_STATE, sizeof(previous));
+	}
 	for (uint8_t row = 0; row < MATRIX_ROWS; row++)
 	{
 		for (uint8_t col = 0; col < MATRIX_COLS; col++)
@@ -705,6 +757,7 @@ static bool key_lights(uint8_t rgb[RGB_LED_KEYBOARD_NUMBER][3])
 	const uint32_t pulse = 25 + (t < 500 ? t : 1000 - t) * 75 / 500;
 
 	memset(rgb, 0, RGB_LED_KEYBOARD_NUMBER * 3);
+	memset(rgb[LAYER_SLOT], 40, 3);
 	if (shown == VIEW_ONE && slot >= 0)
 	{
 		action_t actions[6];
@@ -720,6 +773,10 @@ static bool key_lights(uint8_t rgb[RGB_LED_KEYBOARD_NUMBER][3])
 	{
 		for (uint8_t i = 0; i < RGB_LED_KEYBOARD_NUMBER; i++)
 		{
+			if (i % MATRIX_COLS == 3)
+			{
+				continue; // the screen has three columns
+			}
 			const uint8_t row = i / MATRIX_COLS;
 			const action_t action = row >= PROMPTS ? DO_BACK : prompts[row][0] ? DO_PROMPT : DO_NOTHING;
 
@@ -732,6 +789,10 @@ static bool key_lights(uint8_t rgb[RGB_LED_KEYBOARD_NUMBER][3])
 	{
 		const uint8_t state = agents[i].state;
 
+		if (i == LAYER_SLOT)
+		{
+			continue;
+		}
 		for (uint8_t c = 0; c < 3; c++)
 		{
 			rgb[i][c] = colors[state][c] * (state == AGENT_NEEDS ? pulse : 100) / 100;
@@ -772,10 +833,12 @@ static void draw_all(const void *context)
 
 	ui_fill(UI_BG);
 	ui_header("Agents", right);
+	ui_box(119, 20, 36, 24, 5, UI_CARD);
+	ui_text(137, 32, "layer", &ui_font_small, UI_DIM, UI_CENTER, 0);
 	if (count == 0)
 	{
-		ui_text(80, 60, s->linked ? "No agents running" : "No link to the computer", &ui_font_bold, UI_TEXT, UI_CENTER, 0);
-		ui_text(80, 78, s->linked ? "Start Claude or Codex in a terminal" : "Is the DeepDeck program running?",
+		ui_text(80, 66, s->linked ? "No agents running" : "No link to the computer", &ui_font_bold, UI_TEXT, UI_CENTER, 0);
+		ui_text(80, 84, s->linked ? "Start Claude or Codex in a terminal" : "Is the DeepDeck program running?",
 				&ui_font_small, UI_DIM, UI_CENTER, 0);
 		return;
 	}
@@ -785,6 +848,10 @@ static void draw_all(const void *context)
 		const int x = 5 + i % 4 * 38, y = 20 + i / 4 * 27;
 		const uint32_t color = state_colors[agent->state];
 
+		if (i == LAYER_SLOT)
+		{
+			continue;
+		}
 		if (agent->state == AGENT_NONE)
 		{
 			ui_box(x, y, 36, 24, 5, UI_CARD_OFF);
@@ -910,7 +977,6 @@ void agent_mode_draw(bool force)
 	changed = false;
 	if (force)
 	{
-		view = VIEW_ALL;
 		ui_invalidate();
 	}
 

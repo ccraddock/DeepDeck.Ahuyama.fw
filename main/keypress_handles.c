@@ -35,6 +35,8 @@
 // For screensaver_wake(). This file is both #included by deepdeck_tasks.c and
 // listed in main/CMakeLists.txt, so it has to compile standalone as well.
 #include "deepdeck_tasks.h"
+#include "agent_mode.h"
+#include "keypress_handles.h"
 
 #define KEY_PRESS_TAG "KEY_PRESS"
 
@@ -148,54 +150,31 @@ void layer_adjust(uint16_t keycode)
 	{
 		if (layer_hold_flag == 0)
 		{
-			switch (keycode)
+			/* The layers go round in a circle, with the agents after the last
+			 * one. Layers that are switched off are skipped. */
+			const bool agents = agent_mode_on();
+			int next = agents && keycode == LOWER ? layers_num : current_layout;
+
+			if (keycode == DEFAULT || (agents && keycode == RAISE))
 			{
-			case DEFAULT:
-				current_layout = 0;
-				break;
-
-			case LOWER:
-				if (current_layout == 0)
+				next = 0;
+			}
+			else if (keycode == RAISE || keycode == LOWER)
+			{
+				const int step = keycode == RAISE ? 1 : -1;
+				do
 				{
-					for (int m = (layers_num - 1); m > 0; m--)
-					{
-						if (key_layouts[m - current_layout].active)
-						{
-							current_layout = m;
-							break;
-						}
-					}
-				}
-				else
-				{
-					current_layout--;
-				}
-
-				break;
-
-			case RAISE:
-
-				if (current_layout == (layers_num - 1))
-				{
-					current_layout = 0;
-					break;
-				}
-				if (current_layout < (layers_num - 1))
-				{
-					if (key_layouts[current_layout + 1].active)
-					{
-						current_layout++;
-						break;
-					}
-					else
-					{
-						current_layout = 0;
-						break;
-					}
-				}
-				current_layout++;
-
-				break;
+					next += step;
+				} while (next >= 0 && next < layers_num && !key_layouts[next].active);
+			}
+			if (next < 0 || next >= layers_num)
+			{
+				agent_mode_set(!agents); // there may be no other layer
+			}
+			else
+			{
+				current_layout = next;
+				agent_mode_set(false);
 			}
 #ifdef OLED_ENABLE
 			xQueueSend(layer_recieve_q, &current_layout, (TickType_t)0);

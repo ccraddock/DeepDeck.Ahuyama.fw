@@ -5,7 +5,8 @@
  *
  * The companion program in host/ sends the state of each agent over
  * components/ble/agent_link. In agent mode every key is one agent: the light
- * shows its state, and pressing it asks the computer to bring it up.
+ * shows its state, and pressing it asks the computer to bring it up. The key in
+ * the top right corner stays the layer key.
  */
 #ifndef AGENT_MODE_H_
 #define AGENT_MODE_H_
@@ -39,8 +40,18 @@ void agent_mode_scan_keys(void);
  */
 bool agent_mode_knob(uint8_t knob, encoder_state_t event);
 
-/** Draw the agent screen if anything on it has changed. @param force start
- * again with all agents, after something else was on the screen */
+/**
+ * The agents are one more layer, after the last one, that only exists while
+ * this is on. It is not in key_layouts, because nothing about it is stored.
+ */
+void agent_mode_set(bool on);
+bool agent_mode_on(void);
+
+/** Is any agent waiting for the user? */
+bool agent_mode_needs_user(void);
+
+/** Draw the agent screen if anything on it has changed. @param force always,
+ * after something else was on the screen */
 void agent_mode_draw(bool force);
 
 /** A real key or knob was used: stop agent control, restart the idle time. */
