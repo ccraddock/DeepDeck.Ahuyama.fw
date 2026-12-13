@@ -103,6 +103,7 @@ menu_ret menu_goto_sleep(void);
 menu_ret menu_exit(void);
 menu_ret menu_goto_main(void);
 menu_ret menu_berlin_dance(void);
+menu_ret menu_image_demo(void);
 
 menu_ret menu_screensaver_off(void);
 menu_ret menu_screensaver_30sec(void);

@@ -20,6 +20,9 @@
 #include "keyboard_config.h"
 #include "nvs_funcs.h"
 #include "deepdeck_tasks.h"
+#ifdef TFT_ENABLE
+#include "tft_demo.h"
+#endif
 
 #define true 1
 #define false 0
@@ -105,7 +108,11 @@ char menu_main_description[6][MENU_CHAR_NUM] =
         "LED configuration",
         "LED brightness",
         "Screensaver",
+#ifdef TFT_ENABLE
+        "Image demo",
+#else
         "DancingBerlin",
+#endif
         //"Go to Sleep",
         "Exit"};
 menu_item_t m_main_array[] =
@@ -117,7 +124,11 @@ menu_item_t m_main_array[] =
 #ifdef SCREENSAVER_MENU_ENABLED
         {menu_main_description[2], MA_MENU, SCREENSAVER_MENU, 0},
 #endif
+#ifdef TFT_ENABLE
+        {menu_main_description[3], MA_FUNCTION, NONE, &menu_image_demo},
+#else
         {menu_main_description[3], MA_FUNCTION, NONE, &menu_berlin_dance},
+#endif
         {menu_main_description[4], MA_FUNCTION, NONE, &menu_exit},
         {0, MA_END, 0, 0}};
 // ------------------Bluetooth Menu-------------------------------
@@ -604,6 +615,76 @@ menu_ret menu_exit(void)
 {
   return mret_exit;
 }
+
+#ifdef TFT_ENABLE
+/* Flip through full screen images to show how fast the screen is. Turning the
+ * left knob changes the speed and pressing it stops, then shows the timing. */
+menu_ret menu_image_demo(void)
+{
+  // Time from one image to the next. 0 is as fast as they will draw.
+  static const uint16_t interval_ms[] = {1000, 500, 250, 100, 50, 0};
+  const uint8_t last_speed = sizeof(interval_ms) / sizeof(interval_ms[0]) - 1;
+  uint8_t speed = 2;
+  uint32_t count = 0;
+  uint32_t slowest = 0;
+  uint64_t total = 0;
+  char line[MENU_CHAR_NUM];
+
+  menu_event = MENU_NONE;
+  while (menu_event != MENU_SELECT && menu_event != MENU_HOME)
+  {
+    const uint32_t started = esp_log_timestamp();
+    const uint32_t took = tft_demo_draw(count++);
+
+    total += took;
+    if (took > slowest)
+      slowest = took;
+
+    // Always sleep at least once, so lower priority tasks get to run.
+    do
+    {
+      vTaskDelay(1);
+
+      if (menu_event == MENU_DOWN || menu_event == MENU_UP)
+      {
+        if (menu_event == MENU_DOWN && speed < last_speed)
+          speed++;
+        else if (menu_event == MENU_UP && speed > 0)
+          speed--;
+        menu_event = MENU_NONE;
+        ESP_LOGI("MENU_DEMO", "interval %d ms", interval_ms[speed]);
+      }
+    } while (menu_event == MENU_NONE && esp_log_timestamp() - started < interval_ms[speed]);
+  }
+
+  const uint32_t average = total / count;
+  ESP_LOGI("MENU_DEMO", "%lu images, average %lu us, slowest %lu us",
+           (unsigned long)count, (unsigned long)average, (unsigned long)slowest);
+
+  const u8g2_uint_t width = u8g2_GetDisplayWidth(&u8g2);
+
+  u8g2_ClearBuffer(&u8g2);
+  u8g2_DrawUTF8Line(&u8g2, 0, 24, width, "Time to draw an image", 0, 0);
+  snprintf(line, sizeof(line), "Average %lu.%lu ms", (unsigned long)(average / 1000),
+           (unsigned long)(average % 1000 / 100));
+  u8g2_DrawUTF8Line(&u8g2, 0, 48, width, line, 0, 0);
+  snprintf(line, sizeof(line), "Slowest %lu.%lu ms", (unsigned long)(slowest / 1000),
+           (unsigned long)(slowest % 1000 / 100));
+  u8g2_DrawUTF8Line(&u8g2, 0, 62, width, line, 0, 0);
+  snprintf(line, sizeof(line), "Images drawn: %lu", (unsigned long)count);
+  u8g2_DrawUTF8Line(&u8g2, 0, 76, width, line, 0, 0);
+  u8g2_DrawUTF8Line(&u8g2, 0, 112, width, "Press to go back", 0, 0);
+  u8g2_SendBuffer(&u8g2);
+
+  menu_event = MENU_NONE;
+  while (menu_event != MENU_SELECT && menu_event != MENU_HOME)
+  {
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+
+  return mret_none;
+}
+#endif
 
 // berlinDance() returns void, so it cannot sit in a menu_ret(*)(void) slot directly.
 menu_ret menu_berlin_dance(void)
