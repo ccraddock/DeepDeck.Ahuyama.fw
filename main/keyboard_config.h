@@ -92,6 +92,11 @@
 // LAYER_MODIFICATION_MODE below.
 // #define WIFI_ENABLE
 
+// Pass what the computer on the USB cable writes to its serial port to the
+// computer paired over Wi-Fi, while agent control is on. See target_serial.h.
+// Comment to disable.
+#define TARGET_SERIAL
+
 // MDNS. Comment to disable
 // #define USE_MDNS
 
@@ -241,6 +246,7 @@ extern TaskHandle_t xKeyreportTask;
 #define MEM_OLED_TASK				1024*5
 #define MEM_GESTURE_TASK			1024*4
 #define MEM_AGENT_TASK				1024*4
+#define MEM_TARGET_SERIAL_TASK		1024*2
 
 #define PRIOR_BASE					3
 #define PRIOR_WIFI_TASK				4
@@ -253,6 +259,7 @@ extern TaskHandle_t xKeyreportTask;
 #define PRIOR_GESTURE_TASK			4
 #define PRIOR_AGENT_TASK			4
 #define PRIOR_SCREENSAVER_TASK		2
+#define PRIOR_TARGET_SERIAL_TASK	3
 
 
 #endif

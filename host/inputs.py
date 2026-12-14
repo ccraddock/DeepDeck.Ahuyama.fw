@@ -3,6 +3,7 @@ import keys
 
 MOUSE, KEYS = 0x12, 0x13
 CONTROL, ACK = 0x82, 0x84
+OUTPUT = 0x85  # what the computer on the USB cable wrote to its serial port
 
 CHUNK = 40  # keys or mouse steps in one message, about a second's worth
 BUTTONS = {"left": 1, "right": 2, "middle": 4}
