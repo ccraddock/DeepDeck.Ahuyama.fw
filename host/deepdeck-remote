@@ -7,6 +7,10 @@ switches on in its own menu, and stops when they touch any key or knob.
 
 Pair once, with the code from Settings > Wi-Fi > Pair a computer.
 Needs Python 3.13 or newer. The mouse can only be moved from where it is.
+
+With the DeepDeck's USB cable in that computer too, "exec" types a command there
+and prints what it wrote, through the DeepDeck's serial port (/dev/ttyUSB0 on
+Linux). Run "serial-setup" there once after plugging it in.
 """
 import argparse
 import getpass
@@ -14,6 +18,8 @@ import hashlib
 import hmac
 import json
 import os
+import re
+import secrets
 import socket
 import ssl
 import sys
@@ -53,6 +59,7 @@ class Connection:
         self.data = b""
         self.control = 0
         self.sequence = 0
+        self.output = b""  # from the serial port, see shell()
         raw = socket.create_connection((address, int(port or PORT)), timeout)
         try:
             self.socket = context.wrap_socket(raw)
@@ -68,7 +75,9 @@ class Connection:
             self.data += part
         size = self.data[0] + 1
         message, self.data = self.data[1:size], self.data[size:]
-        if message[0] == inputs.CONTROL:
+        if message[0] == inputs.OUTPUT:
+            self.output += message[1:]
+        elif message[0] == inputs.CONTROL:
             self.control = (message[2] | message[3] << 8) if message[1] else 0
         return message
 
@@ -91,6 +100,28 @@ class Connection:
                     raise Refused("refused. Agent control may be off or just stopped, the DeepDeck's user switches it on"
                                   " in its menu. It also refuses while an agent waits for their answer, or with no"
                                   " computer on Bluetooth. Some of it may have been entered")
+
+    def shell(self, command, port, timeout):
+        """Type a command into the shell on the other computer, with its output
+        going to the DeepDeck's serial port. Returns what it wrote and its status"""
+        marker = "deepdeck-done-" + secrets.token_hex(4)
+        done = re.compile(re.escape(marker).encode() + rb" (\d+)\r?\n")
+        self.output = b""
+        self.run("type", {"text": f'{{ {command}\n}} >{port} 2>&1; echo "{marker} $?" >{port}\n'})
+        self.socket.settimeout(timeout)
+        try:
+            while not (found := done.search(self.output)):
+                self.receive()
+        except TimeoutError:
+            raise Refused(f"nothing came back in {timeout} s. Is the USB cable in that computer, and was"
+                          f" serial-setup run there? Output so far: {self.output!r}") from None
+        return self.output[:found.start()], int(found[1])
+
+
+def setup_text(port):
+    """Lets the user write to the port, at the log's speed, without echoing what
+    the DeepDeck logs back to it"""
+    return f"sudo sh -c 'chmod a+rw {port} && stty -F {port} 115200 raw -echo -hupcl'\n"
 
 
 def pair(host, code=None):
@@ -140,6 +171,12 @@ def main():
     p.add_argument("--count", type=int, choices=(1, 2, 3), default=1)
     p = sub.add_parser("scroll", help="scroll up, or down if negative")
     p.add_argument("amount", type=int)
+    p = sub.add_parser("serial-setup", help="type the one-time setup of the serial port there, with sudo")
+    p.add_argument("--port", default="/dev/ttyUSB0")
+    p = sub.add_parser("exec", help="type a shell command there and print its output, from the serial port")
+    p.add_argument("command")
+    p.add_argument("--port", default="/dev/ttyUSB0")
+    p.add_argument("--timeout", type=float, default=60, help="seconds to wait for it to finish")
     message = vars(parser.parse_args())
     host, command = message.pop("host"), message.pop("cmd")
 
@@ -152,6 +189,13 @@ def main():
         elif command == "status":
             connection = connect(host)
             print(json.dumps({"connected": True, "agent_control_seconds": connection.control}))
+        elif command == "serial-setup":
+            connect(host).run("type", {"text": setup_text(message["port"])})
+            print("Typed. If sudo asks for a password there, type it on that computer")
+        elif command == "exec":
+            output, status = connect(host).shell(message["command"], message["port"], message["timeout"])
+            sys.stdout.buffer.write(output)
+            sys.exit(status)
         else:
             connect(host).run(command, message)
     except (Refused, ValueError) as error:

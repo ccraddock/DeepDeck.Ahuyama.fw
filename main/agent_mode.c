@@ -45,6 +45,7 @@ static const char *TAG = "agent";
 #define MSG_CONTROL 0x82 // is agent control on, seconds left (2 bytes)
 #define MSG_ACTION 0x83	 // sequence, slot, action, question id
 #define MSG_ACK 0x84	 // sequence, 1 if it was done
+// 0x85 is MSG_OUTPUT, from target_serial.h, sent by wifi_link.c
 
 #define HEARTBEAT_TIMEOUT_MS 15000
 #define CONTROL_TIME_MS (5 * 60 * 1000)

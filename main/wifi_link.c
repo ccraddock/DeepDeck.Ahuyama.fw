@@ -24,6 +24,7 @@
 
 #include "agent_mode.h"
 #include "keyboard_config.h"
+#include "target_serial.h"
 
 static const char *TAG = "wifi_link";
 
@@ -472,6 +473,16 @@ static void read_messages(mbedtls_ssl_context *ssl)
 				return;
 			}
 		}
+#ifdef TARGET_SERIAL
+		// What the computer on the USB cable wrote to its serial port
+		static uint8_t output[1 + TARGET_SERIAL_CHUNK] = {MSG_OUTPUT};
+		const size_t taken = target_serial_take(output + 1, TARGET_SERIAL_CHUNK);
+
+		if (taken > 0 && !write_message(ssl, output, 1 + taken))
+		{
+			return;
+		}
+#endif
 		// Returns after a moment if there is nothing, see serve()
 		const int n = mbedtls_ssl_read(ssl, buffer + have, sizeof(buffer) - have);
 
@@ -534,6 +545,9 @@ static void serve(int socket, const mbedtls_ssl_config *config, who_t *who)
 		ESP_LOGI(TAG, "computer connected, %lu bytes free, %lu at least", (unsigned long)esp_get_free_heap_size(),
 				 (unsigned long)esp_get_minimum_free_heap_size());
 		xQueueReset(replies);
+#ifdef TARGET_SERIAL
+		target_serial_clear();
+#endif
 		client_open = true;
 		agent_mode_remote_hello();
 		read_messages(&ssl);
@@ -663,6 +677,9 @@ void wifi_link_init(void)
 
 	lock = xSemaphoreCreateMutex();
 	replies = xQueueCreate(8, sizeof(reply_t));
+#ifdef TARGET_SERIAL
+	target_serial_init();
+#endif
 	if (nvs_open("wifi_link", NVS_READONLY, &nvs) == ESP_OK)
 	{
 		if (nvs_get_blob(nvs, "computers", computers, &size) != ESP_OK || size != sizeof(computers))
